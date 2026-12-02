@@ -1,0 +1,26 @@
+# Root ignore for the whole solution (API, UI, MobileApp keep their own .gitignore files too).
+
+# Dependencies and build output
+node_modules/
+**/bin/
+**/obj/
+.vs/
+.angular/
+UI/dist/
+MobileApp/www/
+MobileApp/android/app/build/
+MobileApp/android/build/
+MobileApp/android/.gradle/
+MobileApp/android/capacitor-cordova-android-plugins/build/
+*.user
+
+# Android release signing key and its passwords: never pushed
+MobileApp/android/keystore/
+MobileApp/android/keystore.properties
+*.jks
+*.keystore
+
+# Local tools
+.idea/
+.vscode/
+*.log

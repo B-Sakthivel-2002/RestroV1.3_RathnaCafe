@@ -1,0 +1,196 @@
+<ion-header>
+  <ion-toolbar>
+    <ion-title>
+      Tables
+      <span class="sub-title">{{ auth.session()?.branchName || 'Dine in' }}</span>
+    </ion-title>
+    <ion-buttons slot="end">
+      <span class="live" [title]="liveStatus()">
+        <i class="live-dot" [class.off]="liveStatus() !== 'connected'"></i>
+        {{ liveStatus() === 'connected' ? 'Live' : 'Connecting' }}
+      </span>
+      <!-- Manual refresh; the live auto-refresh and pull-to-refresh keep working as before -->
+      <button class="refresh-btn" (click)="reload()" aria-label="Refresh tables">
+        <ion-icon name="refresh-outline"></ion-icon>
+      </button>
+    </ion-buttons>
+  </ion-toolbar>
+  @if (floors().length > 1) {
+    <ion-toolbar class="chips-bar">
+      <div class="chip-row">
+        @for (f of floors(); track f.floorid) {
+          <button class="pill" [class.active]="floorId() === f.floorid" (click)="floorId.set(f.floorid)">
+            {{ f.floorname }}
+            @if (floorCount(f.floorid)) { <span class="count">{{ floorCount(f.floorid) }}</span> }
+          </button>
+        }
+      </div>
+    </ion-toolbar>
+  }
+</ion-header>
+
+<ion-content>
+  <ion-refresher slot="fixed" (ionRefresh)="refresh($event)"><ion-refresher-content></ion-refresher-content></ion-refresher>
+
+  @if (seatMode()) {
+    <!-- Seat flow: tap the guests' seats, "New party"; tap a party's seat to order; hold a seat to move / transfer / release. -->
+    <div class="seat-head">
+      <!-- Legend + filter: tap a state to dim the rest, tap again to clear. -->
+      <div class="seat-chips">
+        @for (k of seatKeys; track k.id) {
+          <button class="schip" [class.on]="seatFilter() === k.id" (click)="setSeatFilter(k.id)">
+            <i [class.free]="k.id === 'free'" [style.background]="k.colour || null" [style.border-color]="k.colour || null"></i>
+            {{ k.label }} <b>{{ seatCounts()[k.id] || 0 }}</b>
+          </button>
+        }
+      </div>
+      <div class="seg">
+        <button [class.on]="seatView() === 'cards'" (click)="setSeatView('cards')">Cards</button>
+        <button [class.on]="seatView() === 'plan'" (click)="setSeatView('plan')">Floor plan</button>
+      </div>
+    </div>
+
+    <ng-template #seatTpl let-s>
+      <button class="seat" [class.sel]="isSelected(s)" [class.taken]="s.key !== 'free'" [class.dim]="seatFilter() && seatFilter() !== s.key"
+        [style.background]="s.colour" [style.border-color]="s.colour"
+        (pointerdown)="pressStart(s)" (pointerup)="pressEnd(s)" (pointerleave)="pressCancel()" (contextmenu)="$event.preventDefault()">
+        <span>{{ s.seatname }}</span>
+        @if (s.party) { <small>{{ s.party.partycode }}</small> }
+      </button>
+    </ng-template>
+
+    @if (loading()) {
+      <div class="seat-grid">@for (i of [1,2,3,4]; track i) { <div class="skeleton tile-sk"></div> }</div>
+    } @else if (!seatCards().length) {
+      <div class="empty"><ion-icon name="grid-outline"></ion-icon><h3>No tables on this floor</h3></div>
+    } @else if (seatView() === 'cards') {
+      <div class="seat-grid">
+        @for (t of seatCards(); track t.tableid) {
+          <div class="seat-table" [class.dim-t]="seatFilter() && !t.match" [style.border-color]="t.border">
+            <div class="row-between">
+              <span class="name">{{ t.tablename }}</span>
+              <span class="cap">{{ t.seats.length }} seats{{ t.captainname ? ' · ' + t.captainname : '' }}</span>
+            </div>
+            <div class="summary">{{ t.summary }}</div>
+            <div class="seats">
+              @for (s of t.seats; track s.seatid) { <ng-container *ngTemplateOutlet="seatTpl; context: { $implicit: s }"></ng-container> }
+            </div>
+            @if (t.free) {
+              <button class="book" (click)="wholeTable(t)">{{ t.allSelected ? 'Clear whole table' : 'Book whole table' }}</button>
+            }
+            @for (p of t.parties; track p.partyid) {
+              <button class="pchip" [style.border-color]="partyColour(p)" (click)="openParty(p)">
+                <i [style.background]="partyColour(p)"></i><b>{{ p.partycode }}</b> · {{ p.people }} · ₹{{ p.amount | number:'1.0-2' }}
+                <em [style.color]="partyColour(p)">{{ stageLabel(p) }}</em>
+              </button>
+            }
+            @if (t.legacyorders > 0) {
+              <button class="legacy" (click)="openLegacy(t)">Old orders ({{ t.legacyorders }}) · ₹{{ t.legacyamount | number:'1.0-2' }}</button>
+            }
+          </div>
+        }
+      </div>
+    } @else {
+      <!-- Floor plan: seats around the table, odd seat at the side. Tap the table to book its free seats. -->
+      <div class="plan">
+        @for (t of seatCards(); track t.tableid) {
+          <div class="fp" [class.dim-t]="seatFilter() && !t.match">
+            <div class="fp-row">@for (s of t.top; track s.seatid) { <ng-container *ngTemplateOutlet="seatTpl; context: { $implicit: s }"></ng-container> }</div>
+            <div class="fp-row">
+              <button class="fp-table" [style.border-color]="t.border" [style.min-width.px]="t.width" (click)="t.free && wholeTable(t)">
+                <b>{{ t.tablename }}</b>
+                <span>{{ t.seatedCount ? '₹' + (t.amount | number:'1.0-0') : t.heldCount ? 'Held' : 'Free' }}</span>
+                @if (t.minutes !== null) { <small>{{ t.minutes }} min</small> }
+              </button>
+              @for (s of t.side; track s.seatid) { <ng-container *ngTemplateOutlet="seatTpl; context: { $implicit: s }"></ng-container> }
+            </div>
+            <div class="fp-row">@for (s of t.bottom; track s.seatid) { <ng-container *ngTemplateOutlet="seatTpl; context: { $implicit: s }"></ng-container> }</div>
+            @if (t.legacyorders > 0) { <button class="link" (click)="openLegacy(t)">Old orders ({{ t.legacyorders }})</button> }
+          </div>
+        }
+      </div>
+    }
+  } @else {
+  <!-- Counts per look, with the same colour swatches (hints) as the web Dine in header -->
+  <div class="stats" aria-label="Table colours">
+    <div class="s k-free"><b>{{ counts().free }}</b><span><i></i>Available</span></div>
+    <div class="s k-kitchen"><b>{{ counts().kitchen }}</b><span><i></i>In Kitchen</span></div>
+    <div class="s k-billed"><b>{{ counts().billed }}</b><span><i></i>Ready for bill</span></div>
+    <div class="s k-merged"><b>{{ counts().merged }}</b><span><i></i>Merged</span></div>
+  </div>
+
+  @if (loading()) {
+    <div class="grid">
+      @for (i of [1,2,3,4,5,6,7,8,9]; track i) { <div class="skeleton tile-sk"></div> }
+    </div>
+  } @else if (!visible().length) {
+    <div class="empty">
+      <ion-icon name="grid-outline"></ion-icon>
+      <h3>No tables</h3>
+      <p>Add floors and tables in the web app under Master › Floors / Tables.</p>
+    </div>
+  } @else {
+    <div class="grid">
+      @for (x of visible(); track x.t.tableid) {
+        <button class="tile" [class]="'tile k-' + x.kind" (click)="open(x)">
+          <div class="row-between">
+            <span class="name">{{ x.t.tablename }}</span>
+            @if (x.t.capacity) { <span class="cap"><ion-icon name="people-outline"></ion-icon>{{ x.t.capacity }}</span> }
+          </div>
+          <span class="state">{{ x.label }}</span>
+          @if (x.sub) { <span class="sub">{{ x.sub }}</span> }
+          @if ((x.kind === 'kitchen' || x.kind === 'billed') && x.t.orderTotalAmount > 0) {
+            <span class="amt money">₹{{ x.t.orderTotalAmount | number:'1.0-2' }}</span>
+          }
+        </button>
+      }
+    </div>
+  }
+  }
+</ion-content>
+
+@if (seatMode() && selected().length) {
+  <div class="seat-dock">
+    <span><b>{{ selected().length }}</b> seat(s): {{ selectedNames() }}</span>
+    <div class="dock-btns">
+      <button class="btn outline sm" (click)="clearSelection()">Clear</button>
+      @if (addTo(); as p) {
+        <button class="btn primary sm" [disabled]="busy()" (click)="addSeatsToParty()">Add to {{ p.partycode }}</button>
+      } @else {
+        <button class="btn primary sm" [disabled]="busy()" (click)="newParty()">New party ({{ selected().length }})</button>
+      }
+    </div>
+  </div>
+}
+
+@if (sheet(); as s) {
+  <div class="sheet-backdrop" (click)="sheet.set(null)"></div>
+  <div class="seat-sheet" role="dialog" aria-modal="true">
+    @if (s.kind === 'held') {
+      <h3>Held for token {{ s.party?.partycode }}</h3>
+      <p class="muted">{{ s.party?.customername || 'Guest' }}{{ s.party?.phone ? ' · ' + s.party.phone : '' }} · {{ s.party?.people }} seat(s). Called from the waitlist.</p>
+      <button class="btn primary block" [disabled]="busy()" (click)="seatToken(s.party)">Guests arrived: seat now</button>
+      <button class="btn danger block" (click)="noShowToken(s.party)">No-show (free the seats)</button>
+    } @else if (s.kind === 'menu') {
+      <h3>{{ s.seat.seatname }} · {{ s.party?.partycode }}</h3>
+      <button class="btn primary block" (click)="openParty(s.party)">Open party / order</button>
+      <button class="btn outline block" (click)="sheet.set({ kind: 'move', seat: s.seat, party: s.party })">Move to another seat</button>
+      <button class="btn outline block" (click)="sheet.set({ kind: 'transfer', seat: s.seat, party: s.party })">Transfer to another party</button>
+      <button class="btn outline block" (click)="addSeatsMode(s.party)">Add seats to {{ s.party?.partycode }}</button>
+      <button class="btn danger block" (click)="release()">Release seat</button>
+    } @else if (s.kind === 'move') {
+      <h3>Move {{ s.seat.seatname }}</h3>
+      <p class="muted">Tap the free seat the guest moved to. Items for {{ s.seat.seatname }} follow.</p>
+      <div class="seats">
+        @for (f of freeSeats(); track f.seatid) { <button class="seat" (click)="moveTo(f)"><span>{{ f.seatname }}</span></button> }
+      </div>
+    } @else {
+      <h3>Transfer {{ s.seat.seatname }}</h3>
+      <p class="muted">The guest belongs to another party; the seat and its items go there.</p>
+      @for (p of otherParties(); track p.partyid) {
+        <button class="pchip" [style.border-color]="partyColour(p)" (click)="transferTo(p)"><i [style.background]="partyColour(p)"></i><b>{{ p.partycode }}</b> · {{ p.tables }} · {{ p.people }} people</button>
+      } @empty { <p class="muted">No other open party.</p> }
+    }
+    <button class="btn outline block" (click)="sheet.set(null)">Close</button>
+  </div>
+}

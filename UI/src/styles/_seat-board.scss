@@ -1,0 +1,92 @@
+// Dine-in seat board (app-seat-board). Global partial because the component outgrew the
+// per-component style budget; everything is scoped under .sb-wrap.
+.sb-wrap {
+  --seat: 54px;
+  padding: 12px 16px 90px;
+  color: var(--rp-text);
+
+  .sb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .sb-floors, .sb-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .sb-tab { border: 1px solid var(--rp-border); background: var(--rp-surface); color: var(--rp-text); border-radius: var(--rp-radius-pill); padding: 6px 14px; font-weight: 600; }
+  .sb-tab.on { background: var(--rp-primary); color: var(--rp-on-primary); border-color: var(--rp-primary); }
+
+  .sb-seg { display: inline-flex; border: 1px solid var(--rp-border); border-radius: var(--rp-radius-pill); overflow: hidden; }
+  .sb-seg button { border: 0; background: var(--rp-surface); color: var(--rp-text-muted); padding: 5px 12px; font-size: var(--rp-fs-sm); font-weight: 600; }
+  .sb-seg button.on { background: var(--rp-primary); color: var(--rp-on-primary); }
+
+  // Legend = filter chips with counts.
+  .sb-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .sb-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--rp-border); background: var(--rp-surface);
+    color: var(--rp-text); border-radius: var(--rp-radius-pill); padding: 5px 12px; font-size: var(--rp-fs-sm); }
+  .sb-chip b { color: var(--rp-text-muted); font-weight: 700; }
+  .sb-chip.on { border-color: var(--rp-primary); box-shadow: 0 0 0 2px var(--rp-primary-ring); }
+  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 2px solid transparent; }
+  .dot.free { background: transparent; border-color: var(--rp-border-strong); }
+
+  .sb-hint { color: var(--rp-text-muted); font-size: var(--rp-fs-sm); margin: 4px 0 10px; }
+
+  // Card view
+  .sb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .sb-table { background: var(--rp-surface); border: 1px solid var(--rp-border); border-radius: var(--rp-radius-lg); padding: 14px;
+    display: flex; flex-direction: column; gap: 8px; transition: opacity .15s; }
+  .sb-table > .btn { margin: 0; width: 100%; }
+  .sb-thead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .sb-thead h3 { font-size: var(--rp-fs-md); font-weight: 700; margin: 0; text-transform: uppercase; }
+  .sb-cap, .sb-sub { font-size: var(--rp-fs-sm); color: var(--rp-text-muted); }
+  .sb-seats { display: grid; grid-template-columns: repeat(4, var(--seat)); gap: 10px; margin: 4px 0; }
+
+  // Seats: soft outline when free, bold fill when taken.
+  .seat { width: var(--seat); height: var(--seat); border-radius: 50%; border: 1.5px solid var(--rp-border-strong); background: transparent;
+    color: var(--rp-text-muted); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 500; font-size: var(--rp-fs-sm); line-height: 1.1; touch-action: manipulation; user-select: none; transition: opacity .15s; }
+  .seat.taken { color: var(--rp-on-primary); font-weight: 700; border-width: 2px; }
+  .seat small { font-size: 10px; font-weight: 600; opacity: .9; white-space: nowrap; letter-spacing: -.02em; }
+  .seat.sel { outline: 3px solid var(--rp-primary); outline-offset: 2px; background: var(--rp-primary-soft); color: var(--rp-primary); font-weight: 700; }
+  .dim { opacity: .22; }
+  .sb-table.dim, .fp.dim { opacity: .45; }
+
+  .sb-parties { display: flex; flex-direction: column; gap: 6px; }
+  .pchip { display: flex; align-items: center; gap: 6px; text-align: left; border: 1.5px solid var(--rp-border); background: transparent;
+    color: var(--rp-text); border-radius: var(--rp-radius); padding: 5px 10px; font-size: var(--rp-fs-sm); }
+  .pchip.wide { width: 100%; margin-bottom: 6px; }
+  .pchip em { margin-left: auto; font-style: normal; font-size: var(--rp-fs-xs); font-weight: 600; text-transform: capitalize; }
+  .pdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .sb-legacy { width: 100%; border: 1px dashed var(--rp-border-strong); background: var(--rp-surface-alt); color: var(--rp-text);
+    border-radius: var(--rp-radius); padding: 6px; font-size: var(--rp-fs-sm); }
+  .link { border: 0; background: none; color: var(--rp-primary); font-size: var(--rp-fs-sm); padding: 0; font-weight: 600; }
+
+  // Floor plan view: seats around a rounded table.
+  .sb-plan { display: flex; flex-wrap: wrap; gap: 28px 40px; justify-content: space-around; background: var(--rp-surface-alt);
+    border: 1px solid var(--rp-border); border-radius: var(--rp-radius-lg); padding: 24px 16px; }
+  .fp { --seat: 42px; display: flex; flex-direction: column; align-items: center; gap: 8px; transition: opacity .15s; }
+  .fp-row, .fp-mid { display: flex; gap: 8px; align-items: center; justify-content: center; min-height: var(--seat); }
+  .fp .seat { font-size: var(--rp-fs-xs); }
+  .fp .seat small { font-size: 8.5px; }
+  .fp-table { min-height: 76px; padding: 8px 14px; border: 1.5px solid var(--rp-border-strong); border-radius: 16px; background: var(--rp-surface);
+    color: var(--rp-text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+  .fp-table span, .fp-table small { color: var(--rp-text-muted); font-size: var(--rp-fs-xs); }
+
+  .sb-dock { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 1050; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--rp-surface-solid, var(--rp-surface)); border: 1px solid var(--rp-border); border-radius: var(--rp-radius-lg);
+    box-shadow: var(--rp-shadow-lg); padding: 10px 12px; }
+  .sb-dock input { width: 150px; }
+  .ad-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 1060; }
+  .sb-sheet { position: fixed; z-index: 1061; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 8px;
+    background: var(--rp-surface-solid, var(--rp-surface)); border: 1px solid var(--rp-border); border-radius: var(--rp-radius-lg);
+    box-shadow: var(--rp-shadow-lg); padding: 16px; }
+  .sb-sheet { overflow-x: hidden; }
+  .sb-sheet .btn { margin-left: 0; margin-right: 0; }
+  .sb-sheet h3 { font-size: var(--rp-fs-md); font-weight: 700; margin: 0 0 4px; }
+}
+
+// Tablets: compact cards so more tables fit without scrolling.
+@media (max-width: 1199px) {
+  .sb-wrap {
+    --seat: 44px;
+    .sb-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+    .sb-table { padding: 10px; gap: 6px; }
+    .sb-seats { gap: 8px; }
+    .pchip { padding: 4px 8px; }
+  }
+}
