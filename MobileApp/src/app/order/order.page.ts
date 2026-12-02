@@ -124,6 +124,10 @@ export class OrderPage implements OnInit {
   payRef = '';
   complimentary = false;
   compReason = '';
+  /** Complimentary bills need a manager's PIN (API SeatOrderingSettings:PinForComplimentary). */
+  private pinForComp = true;
+  compApproverId: number | null = null;
+  compPin = '';
 
   // ---- derived
   readonly allItems = computed(() => this.categories().flatMap(c => (c.orderdetail || []).map((i: any) => ({ ...i, cat: c.id }))));
@@ -187,11 +191,15 @@ export class OrderPage implements OnInit {
       this.typeId = 1;
       this.tableName.set('Party');
       this.loadParty();
-      this.query.dineinSettings().subscribe({
-        next: (r: any) => { this.quickNotes.set(r?.data?.quickNotes || []); this.pinAfterKot = r?.data?.pinAfterKot !== false; },
-        error: () => { },
-      });
     }
+    this.query.dineinSettings().subscribe({
+      next: (r: any) => {
+        this.quickNotes.set(r?.data?.quickNotes || []);
+        this.pinAfterKot = r?.data?.pinAfterKot !== false;
+        this.pinForComp = r?.data?.pinForComplimentary !== false;
+      },
+      error: () => { },
+    });
     this.restoreDraft();
 
     // Bill/Calculate for a discount on saved orders; the latest choice wins.
@@ -637,6 +645,9 @@ export class OrderPage implements OnInit {
     this.payRef = '';
     this.complimentary = false;
     this.compReason = '';
+    this.compApproverId = null;
+    this.compPin = '';
+    if (this.pinForComp) this.query.approvers().subscribe({ next: (r: any) => this.approverList.set(r?.data || []), error: () => { } });
     this.settleOpen.set(true);
   }
 
@@ -658,13 +669,22 @@ export class OrderPage implements OnInit {
       'Bill printed');
   }
 
+  compNeedsPin(): boolean {
+    return this.complimentary && this.pinForComp;
+  }
+
   settle(): void {
     if (this.complimentary) {
       if (!this.compReason.trim()) {
         this.ui.toast('Enter the reason for the complimentary bill', 'error');
         return;
       }
-      this.saveBill({ lifecycleStatus: 'complementary', status: 'unpaid', paidamount: 0, paymentmode: null, notes: null, iscomplementary: true, complementaryreason: this.compReason.trim() },
+      if (this.compNeedsPin() && (!this.compApproverId || !this.compPin)) {
+        this.ui.toast('Choose the manager and enter the PIN', 'error');
+        return;
+      }
+      this.saveBill({ lifecycleStatus: 'complementary', status: 'unpaid', paidamount: 0, paymentmode: null, notes: null, iscomplementary: true, complementaryreason: this.compReason.trim(),
+        approverid: this.compNeedsPin() ? this.compApproverId : null, approverpin: this.compNeedsPin() ? this.compPin : null },
         'Bill closed as complimentary');
       return;
     }

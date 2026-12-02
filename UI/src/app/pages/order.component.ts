@@ -21,6 +21,7 @@ import {
   finalize,
   firstValueFrom,
   catchError,
+  merge,
 } from 'rxjs';
 import { TableActionMode, TableActionsComponent } from '../shared/component/table-actions.component';
 import { ChangeDetectorRef } from '@angular/core';
@@ -32,7 +33,9 @@ import { StorageService } from '@appservices/storage.service';
 import { AppSettings, isExpressStallType } from '../core/constants/Appsettings';
 import { TypeaheadModule } from 'ngx-bootstrap/typeahead';
 import { DineinService } from '@appservices/dinein.service';
+import { LiveHubService } from '@appservices/live-hub.service';
 import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/approval-dialog.component';
+import { ManagerApproval, ManagerPinComponent, complimentaryPinRequired } from '../shared/component/manager-pin.component';
 
 export interface IShortBillForReport {
   billId: number;
@@ -43,7 +46,7 @@ export interface IShortBillForReport {
 @Component({
   selector: 'app-order',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, FormsModule, TypeaheadModule, ApprovalDialogComponent],
+  imports: [CommonModule, ReactiveFormsModule, FormsModule, TypeaheadModule, ApprovalDialogComponent, ManagerPinComponent],
   providers: [BsModalService, AlertService],
   template: `
     <div class="wrapper">
@@ -399,7 +402,7 @@ export interface IShortBillForReport {
                       track bl.orderdetailid;
                       let ind = $index
                     ) {
-                      <div class="ls">
+                      <div class="ls" [attr.data-kot]="ls.orderid != 0 && typeId == 1 ? kotStage(bl) : null" [attr.title]="ls.orderid != 0 && typeId == 1 ? kotStageText(bl) : null">
                         <h2>
                           <span>{{ bl.name }}</span>
                           @if (partyId) {
@@ -408,9 +411,6 @@ export interface IShortBillForReport {
                                 <button type="button" class="note-btn" (click)="noteLine = noteLine === bl ? null : bl">{{ noteLine === bl ? 'Done' : bl.note ? 'Edit note' : '+ Note' }}</button>
                               }
                             </small>
-                            @if (ls.orderid != 0 && ls.status === 'submitted' && !isPrinted) {
-                              <button type="button" class="btn btn-sm btn-link p-0 ms-1 text-danger" title="Cancel this item (reason needed)" (click)="askCancelLine(bl)">Cancel</button>
-                            }
                           }
                         </h2>
                         <p>({{ bl.price }})</p>
@@ -436,7 +436,14 @@ export interface IShortBillForReport {
                             >
                           </p>
                         }
-                        <p>{{ bl.sumofprice }}</p>
+                        <p>
+                          {{ bl.sumofprice }}
+                          @if (partyId && ls.orderid != 0 && ls.status === 'submitted' && !isPrinted) {
+                            <button type="button" class="line-cancel" title="Cancel this item (reason needed)" [attr.aria-label]="'Cancel ' + bl.name" (click)="askCancelLine(bl)">
+                              <i class="pi pi-times-circle"></i>
+                            </button>
+                          }
+                        </p>
                       </div>
                       @if (partyId && ls.orderid == 0 && noteLine === bl) {
                         <div class="party-note">
@@ -494,11 +501,11 @@ export interface IShortBillForReport {
               </div>
 
               @if (typeId != 1) {
-                <div class="pay-inline no-print">
+                <div class="pay-inline no-print" [class.free]="payMode === 'complementary'">
                   <div class="pay-modes" role="group" aria-label="Payment mode">
                     @for (m of payModes; track m.value) {
-                      <button type="button" class="btn btn-sm" [class.btn-primary]="payMode === m.value" [class.btn-outline-primary]="payMode !== m.value" (click)="setPayMode(m.value)">
-                        <i [class]="m.icon"></i> {{ m.label }}
+                      <button type="button" class="btn btn-sm" [class.btn-primary]="payMode === m.value" [class.btn-outline-primary]="payMode !== m.value" [title]="m.label" [attr.aria-label]="m.label" (click)="setPayMode(m.value)">
+                        <i [class]="m.icon"></i> <span class="pm-lbl">{{ m.label }}</span>
                       </button>
                     }
                   </div>
@@ -508,6 +515,11 @@ export interface IShortBillForReport {
                       @if (cashChange !== null) {
                         <span class="pay-change" [class.short]="cashChange < 0">{{ cashChangeText }}</span>
                       }
+                    </div>
+                  } @else if (payMode === 'complementary') {
+                    <div class="pay-comp">
+                      <input type="text" maxlength="200" class="form-control form-control-sm" [(ngModel)]="compReason" placeholder="Reason *" aria-label="Reason for complimentary" />
+                      @if (compPin) { <app-manager-pin class="mp-inline" [inline]="true" [value]="compApproval"></app-manager-pin> }
                     </div>
                   } @else {
                     <div class="pay-detail">
@@ -568,10 +580,10 @@ export interface IShortBillForReport {
 
                     @if (typeId != 1) {
                       <button
-                        (click)="applyInlinePayment() && createBillDirectly()"
+                        (click)="payInline(createBillDirectlyFn)"
                         class="btn btn-primary"
                       >
-                        KOT & Print Bill
+                        {{ payMode === 'complementary' ? 'KOT & Close Free' : 'KOT & Print Bill' }}
                       </button>
                     }
 
@@ -789,6 +801,9 @@ export interface IShortBillForReport {
             </textarea>
           </div>
         </div>
+        @if (compPin && postBill.iscomplementary) {
+          <app-manager-pin [value]="compApproval"></app-manager-pin>
+        }
       </div>
       <div class="modal-footer">
         <!-- {{localDiscount.id}} -->
@@ -801,12 +816,10 @@ export interface IShortBillForReport {
             (postBill.status == 'paid' &&
               !(postBill.paidamount && postBill.paymentmode)) ||
             (postBill.status == 'unpaid' && !postBill.iscomplementary) ||
-            postBill.status == ''
+            postBill.status == '' ||
+            (compPin && postBill.iscomplementary && !(compApproval.approverId && compApproval.pin))
           "
-          (click)="
-            updateBillId > 0 ? updateNewBill(updateBillId) : setNewBill();
-            settleModalRef?.hide()
-          "
+          (click)="saveSettle()"
         >
           Save
         </button>
@@ -836,6 +849,21 @@ export interface IShortBillForReport {
     .pay-detail .form-control { width: 100%; max-width: 200px; }
     .pay-change { font-weight: 600; color: var(--rp-success); }
     .pay-change.short { color: var(--rp-danger); }
+    .ls[data-kot] { box-shadow: inset 4px 0 0 var(--kot-c); }
+    .ls[data-kot='kitchen'] { --kot-c: var(--rp-seat-ordered); }
+    .ls[data-kot='ready'] { --kot-c: var(--rp-seat-ready); }
+    .ls[data-kot='served'] { --kot-c: var(--rp-seat-served); }
+    .line-cancel { border: 0; background: none; padding: 0 0 0 6px; color: var(--rp-danger); line-height: 1; vertical-align: middle; }
+    /* One row: Cash / Card / UPI / Free + the detail field(s). */
+    .pay-inline { flex-wrap: nowrap; }
+    .pay-modes { flex: none; flex-wrap: nowrap; }
+    .pay-modes .btn { margin: 0; padding: 4px 10px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+    .pay-detail { flex: 1 1 0; }
+    .pay-detail .form-control { max-width: none; }
+    /* Free (complimentary): reason, manager and PIN on their own row below the buttons. */
+    .pay-inline.free { flex-wrap: wrap; }
+    .pay-comp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; flex: 1 1 100%; min-width: 0; }
+    .pay-comp > input:only-child { grid-column: 1 / -1; }
     /* Same band as the tool row above (.mini-tab): same left edge, background and divider. */
     .party-seats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; background: var(--rp-surface); border-bottom: 1px solid var(--rp-border); }
     .party-seats .btn { min-width: 44px; padding: 3px 10px; font-size: var(--rp-fs-sm); font-weight: 600; }
@@ -860,7 +888,38 @@ export class OrderComponent implements OnInit {
     private activeRoute: ActivatedRoute,
     private changeDetectRef: ChangeDetectorRef,
     private dinein: DineinService,
+    private hub: LiveHubService,
   ) {}
+
+  // ---- Dine-in: KOT status of each sent item, shown as a coloured strip at the start of its row.
+  // Same colours as the seat board: in the kitchen, ready (not served), served.
+  kotStage(line: any): string {
+    const s = String(line?.kotStatus || '').toLowerCase();
+    return s === 'readytoserve' ? 'ready' : s === 'submitted' ? 'served' : 'kitchen';
+  }
+
+  kotStageText(line: any): string {
+    return { kitchen: 'KOT: in the kitchen', ready: 'KOT: ready, not served yet', served: 'KOT: served' }[this.kotStage(line)] || '';
+  }
+
+  // Live (SignalR OrderUpdated): only the KOT status of the sent items is refreshed, so items being added are kept.
+  private refreshKotStatus(): void {
+    if (this.typeId != 1 || (!this.partyId && !this.tableId)) return;
+    const req = this.partyId
+      ? this.dinein.partyOrders(this.partyId)
+      : this.query.getOrderByTableId(this.tableId, this.splitMode ? this.selectedGuest : undefined);
+    req.subscribe({
+      next: (res: any) => {
+        const status = new Map<number, string>();
+        for (const o of res?.data || []) for (const d of o.orderdetail || []) status.set(d.orderdetailid, d.kotStatus);
+        for (const o of this.postBill?.orders || []) {
+          if (!o.orderid) continue;
+          for (const d of o.orderdetail || []) if (status.has(d.orderdetailid)) d.kotStatus = status.get(d.orderdetailid);
+        }
+      },
+      error: () => {},
+    });
+  }
 
   // ---- Dine-in seat flow: this screen bills a PARTY (route party/:partyId) instead of a table. ----
   // Ordering, totals (BillCalculator), discount, print bill and settle are the same as for a table.
@@ -1059,7 +1118,31 @@ export class OrderComponent implements OnInit {
       this.discountModalRef = modalRef;
     } else if (type === 'settle') {
       this.settleModalRef = modalRef;
+      this.compApproval = { approverId: null, pin: '' };
+      complimentaryPinRequired(this.dinein).subscribe({ next: (v) => (this.compPin = v) });
     }
+  }
+
+  // Complimentary bills need a manager's PIN (checked here first, then again by the API).
+  compPin = true;
+  compApproval: ManagerApproval = { approverId: null, pin: '' };
+
+  saveSettle(): void {
+    const save = () => {
+      this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill();
+      this.settleModalRef?.hide();
+    };
+    if (!(this.compPin && this.postBill.iscomplementary)) { save(); return; }
+    this.dinein.verifyPin(this.compApproval.approverId!, this.compApproval.pin).subscribe({
+      next: () => save(),
+      error: (e: any) => this.alertService.showAlert('Manager approval', e?.error?.message || 'Wrong PIN'),
+    });
+  }
+
+  private compApprovalBody(): { approverid: number | null; approverpin: string | null } {
+    return this.postBill.iscomplementary
+      ? { approverid: this.compApproval.approverId, approverpin: this.compApproval.pin }
+      : { approverid: null, approverpin: null };
   }
 
   onStatusChange(newStatus: string) {
@@ -1192,6 +1275,9 @@ width: 150px;
   }
 
   ngOnInit(): void {
+    merge(this.hub.on('OrderUpdated'), this.hub.resync$)
+      .pipe(debounceTime(400), takeUntil(this.destroy$))
+      .subscribe(() => this.refreshKotStatus());
     this.calc$
       .pipe(
         switchMap(() => this.query.calculateBill(this.buildCalcRequest()).pipe(catchError(() => of(null)))),
@@ -1853,6 +1939,7 @@ width: 150px;
       notes: this.postBill.notes,
       iscomplementary: this.postBill.iscomplementary,
       complementaryreason: this.postBill.complementaryreason,
+      ...this.compApprovalBody(),
     };
 
     createBillObj.orderids = this.postBill.orders
@@ -1924,6 +2011,7 @@ width: 150px;
       iscomplementary: this.postBill.iscomplementary,
       complementaryreason: this.postBill.complementaryreason,
       orderids: [],
+      ...this.compApprovalBody(),
     };
 
     updateBillObj.orderids = this.postBill.orders
@@ -1996,6 +2084,8 @@ width: 150px;
     this.payMode = 'cash';
     this.cashReceived = null;
     this.payRef = '';
+    this.compReason = '';
+    this.compApproval = { approverId: null, pin: '' };
     this.isPrinted = false;
     this.updateBillId = -1;
     this.isSettle = false;
@@ -2395,15 +2485,50 @@ width: 150px;
     { value: 'cash', label: 'Cash', icon: 'pi pi-wallet' },
     { value: 'card', label: 'Card', icon: 'pi pi-credit-card' },
     { value: 'upi', label: 'UPI', icon: 'pi pi-mobile' },
+    { value: 'complementary', label: 'Free', icon: 'pi pi-gift' },
   ];
   payMode = 'cash';
   cashReceived: number | null = null;
   payRef = '';
+  compReason = '';
 
   setPayMode(mode: string) {
     this.payMode = mode;
     this.cashReceived = null;
     this.payRef = '';
+    this.compReason = '';
+    if (mode === 'complementary') {
+      this.compApproval = { approverId: null, pin: '' };
+      complimentaryPinRequired(this.dinein).subscribe({ next: (v) => (this.compPin = v) });
+    }
+  }
+
+  readonly createBillDirectlyFn = () => this.createBillDirectly();
+
+  // Panel payment, then next(). "Free" = complimentary: needs a reason and (when set) a manager's PIN,
+  // checked here first and again by the API.
+  payInline(next: () => void): void {
+    if (this.payMode !== 'complementary') {
+      if (this.applyInlinePayment()) next();
+      return;
+    }
+    if (!this.compReason.trim()) { this.alertService.showAlert('Complimentary', 'Enter the reason for the complimentary bill'); return; }
+    const done = () => {
+      this.postBill.lifecycleStatus = 'complementary';
+      this.postBill.status = 'unpaid';
+      this.postBill.iscomplementary = true;
+      this.postBill.complementaryreason = this.compReason.trim();
+      this.postBill.paymentmode = '';
+      this.postBill.paidamount = 0;
+      this.postBill.notes = '';
+      next();
+    };
+    if (!this.compPin) { done(); return; }
+    if (!this.compApproval.approverId || !this.compApproval.pin) { this.alertService.showAlert('Manager approval', 'Choose the manager and enter the PIN'); return; }
+    this.dinein.verifyPin(this.compApproval.approverId, this.compApproval.pin).subscribe({
+      next: () => done(),
+      error: (e: any) => this.alertService.showAlert('Manager approval', e?.error?.message || 'Wrong PIN'),
+    });
   }
 
   // Change to hand back (negative = customer paid too little); null until an amount is typed.
@@ -2441,8 +2566,7 @@ width: 150px;
   }
 
   settleInline() {
-    if (!this.applyInlinePayment()) return;
-    this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill();
+    this.payInline(() => (this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill()));
   }
 
   createBillDirectly() {

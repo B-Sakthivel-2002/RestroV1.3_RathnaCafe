@@ -314,6 +314,18 @@
           <span>Reason for complimentary *</span>
           <input [(ngModel)]="compReason" maxlength="200" placeholder="e.g. owner's guest" autocomplete="off" />
         </label>
+        @if (compNeedsPin()) {
+          <div class="field"><span>Manager approval *</span></div>
+          <div class="disc">
+            @for (a of approverList(); track a.userid) {
+              <button class="pill" [class.active]="compApproverId === a.userid" (click)="compApproverId = a.userid">{{ a.username }}</button>
+            } @empty { <small class="warn">No manager has an approval PIN yet (web: Master › Dine-in setup).</small> }
+          </div>
+          <label class="field">
+            <span>PIN *</span>
+            <input type="password" inputmode="numeric" maxlength="8" [(ngModel)]="compPin" autocomplete="off" />
+          </label>
+        }
       }
 
       <label class="comp">

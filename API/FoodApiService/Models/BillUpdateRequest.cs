@@ -33,4 +33,11 @@ public class BillUpdateRequest
     // Orders on the screen. For a reopened bill, new orders (KOTs sent while editing) join the bill.
     [JsonPropertyName("orderids")]
     public List<int>? OrderIds { get; set; }
+
+    // Manager approval for a complimentary bill (SeatOrderingSettings:PinForComplimentary).
+    [JsonPropertyName("approverid")]
+    public int? ApproverId { get; set; }
+
+    [JsonPropertyName("approverpin")]
+    public string? ApproverPin { get; set; }
 }

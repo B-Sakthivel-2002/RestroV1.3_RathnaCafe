@@ -175,6 +175,7 @@ public static class DineinEvents
     public const string PaymentModeChanged = "PaymentModeChanged";
     public const string CaptainAssigned = "CaptainAssigned";
     public const string ManagerPinSet = "ManagerPinSet";
+    public const string ComplimentaryApproved = "ComplimentaryApproved";
     // Seat-wise waitlist: seats held for a called token, the token seated (party opened), the hold dropped.
     public const string TokenHeld = "TokenHeld";
     public const string TokenSeated = "TokenSeated";

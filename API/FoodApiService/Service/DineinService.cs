@@ -20,6 +20,9 @@ public class SeatOrderingSettings
     // Changing a settled bill's payment mode needs a manager's PIN.
     public bool PinForPaymentChange { get; set; } = true;
 
+    // Closing a bill as complimentary (billing screen, final bill, settling a printed bill) needs a manager's PIN.
+    public bool PinForComplimentary { get; set; } = true;
+
     // Party codes: P1, P2 ... per branch and business day.
     public string PartyCodePrefix { get; set; } = "P";
 
@@ -370,7 +373,7 @@ public class DineinService
         if (user.Branchid != branchId && !await _context.Userroles.AnyAsync(r => r.Userid == user.Userid && r.Roleid == 1))
             throw new ApprovalException("The approver belongs to another branch");
         if (string.IsNullOrEmpty(user.Managerpin))
-            throw new ApprovalException($"{user.Username} has no approval PIN yet (Users > Set PIN)");
+            throw new ApprovalException($"{user.Username} has no approval PIN yet (Master > Dine-in setup > Manager PIN)");
         if (!PasswordSecurity.Verify(user.Managerpin, pin.Trim()))
             throw new ApprovalException("Wrong PIN");
         return user.Userid;

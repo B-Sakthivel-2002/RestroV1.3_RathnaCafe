@@ -93,6 +93,12 @@ public class BillController : ControllerBase
                 return BadRequest(new { status = "Error", message = "Orders from different branches cannot be billed together" });
             int branchid = orderBranches[0].GetValueOrDefault();
 
+            // A complimentary bill needs a manager's PIN (SeatOrderingSettings:PinForComplimentary).
+            bool complimentary = request.Iscomplementary == true || request.Lifecyclestatus == BillLifecycle.Complementary;
+            var compApproval = complimentary ? await ApproveComplimentaryAsync(request.ApproverId, request.ApproverPin, branchid) : default;
+            if (compApproval.Error != null)
+                return compApproval.Error;
+
             // A party clubbed on an open quotation is billed from Club bills (Final bill), not on its own.
             if (!_billingQuotation)
             {
@@ -168,6 +174,10 @@ public class BillController : ControllerBase
                 Branchid = bill.Branchid,
                 Outletid = bill.Outletid
             }).ToList();
+
+            if (compApproval.ApproverId != null)
+                _dinein.Audit(DineinEvents.ComplimentaryApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
+                    approvedBy: compApproval.ApproverId, newValue: bill.Billnumber, notes: request.Complementaryreason);
 
             await _context.Billdetails.AddRangeAsync(billDetails);
             await _context.SaveChangesAsync();
@@ -264,6 +274,16 @@ public class BillController : ControllerBase
             {
                 return BadRequest(new { status = "Error", message = "This bill is cancelled" });
             }
+
+            // Closing a bill as complimentary needs a manager's PIN (not again when it already was complimentary).
+            bool complimentary = request.Iscomplementary == true || request.Lifecyclestatus == BillLifecycle.Complementary;
+            var compApproval = complimentary && bill.Iscomplementary != true
+                ? await ApproveComplimentaryAsync(request.ApproverId, request.ApproverPin, bill.Branchid.GetValueOrDefault()) : default;
+            if (compApproval.Error != null)
+                return compApproval.Error;
+            if (compApproval.ApproverId != null)
+                _dinein.Audit(DineinEvents.ComplimentaryApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
+                    approvedBy: compApproval.ApproverId, oldValue: bill.Paymentmode, newValue: bill.Billnumber, notes: request.Complementaryreason);
 
             bool wasReopened = bill.Lifecyclestatus == BillLifecycle.Reopened;
             if (wasReopened && request.OrderIds?.Count > 0)
@@ -374,6 +394,23 @@ public class BillController : ControllerBase
         public string? Notes { get; set; }
         public bool? Iscomplementary { get; set; }
         public string? Complementaryreason { get; set; }
+        public int? ApproverId { get; set; }
+        public string? ApproverPin { get; set; }
+    }
+
+    // Manager approval for a complimentary bill. Error = the response to return (wrong / missing PIN).
+    private async Task<(int? ApproverId, IActionResult? Error)> ApproveComplimentaryAsync(int? approverId, string? pin, int branchId)
+    {
+        if (!_dinein.Settings.PinForComplimentary)
+            return (null, null);
+        try
+        {
+            return (await _dinein.VerifyApproverAsync(approverId, pin, branchId), null);
+        }
+        catch (ApprovalException ex)
+        {
+            return (null, BadRequest(new { status = "Error", message = "Complimentary bill: " + ex.Message, needsApproval = true }));
+        }
     }
 
     // Quotation -> final bill: the bill number is given here (quotations have none) and the bill is
@@ -418,7 +455,9 @@ public class BillController : ControllerBase
             Iscomplementary = lifecycle == "complementary" || request.Iscomplementary == true,
             Complementaryreason = request.Complementaryreason,
             OrderIds = orderIds,
-            Lifecyclestatus = lifecycle
+            Lifecyclestatus = lifecycle,
+            ApproverId = request.ApproverId,
+            ApproverPin = request.ApproverPin
         });
         int? billId = await _context.Billdetails.Where(d => d.Orderid == orderIds[0]).Select(d => (int?)d.Billid).FirstOrDefaultAsync();
         if (billId == null)

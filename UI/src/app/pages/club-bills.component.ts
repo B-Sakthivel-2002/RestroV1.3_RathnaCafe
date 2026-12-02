@@ -9,6 +9,7 @@ import { LiveHubService } from '@appservices/live-hub.service';
 import { AlertService } from '@appservices/alert.service';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/approval-dialog.component';
+import { ManagerApproval, ManagerPinComponent, complimentaryPinRequired } from '../shared/component/manager-pin.component';
 
 // Club bills (cashier): open parties as cards, tick the ones that are together, see the live people
 // count and amount, make ONE quotation (no bill number; print / WhatsApp / change), split it by seat
@@ -16,7 +17,7 @@ import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/app
 @Component({
   selector: 'app-club-bills',
   standalone: true,
-  imports: [CommonModule, FormsModule, ApprovalDialogComponent],
+  imports: [CommonModule, FormsModule, ApprovalDialogComponent, ManagerPinComponent],
   providers: [BsModalService, AlertService],
   template: `
   <div class="cb-wrap">
@@ -177,6 +178,7 @@ import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/app
         </label>
         @if (payMode === 'complementary') {
           <label>Complimentary reason <input class="form-control" [(ngModel)]="compReason" maxlength="500" /></label>
+          @if (compPin) { <app-manager-pin [value]="compApproval"></app-manager-pin> }
         }
         @if (finalFor) {
           <label>Name (optional) <input class="form-control" [(ngModel)]="billName" maxlength="100" /></label>
@@ -186,7 +188,7 @@ import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/app
           @if (finalFor) {
             <button type="button" class="btn btn-outline-primary" [disabled]="busy" (click)="finalize('printed')">Generate bill (pay later)</button>
           }
-          <button type="button" class="btn btn-primary" [disabled]="busy" (click)="finalFor ? finalize('settle') : settle()">Settle now</button>
+          <button type="button" class="btn btn-primary" [disabled]="busy || compPinMissing" (click)="finalFor ? finalize('settle') : settle()">Settle now</button>
         </div>
       </div>
     }
@@ -415,8 +417,25 @@ export class ClubBillsComponent implements OnInit, OnDestroy {
     });
   }
 
-  startFinal(q: any): void { this.finalFor = q; this.settleFor = null; this.payMode = 'cash'; this.compReason = ''; this.billName = ''; this.billPhone = ''; }
-  startSettle(b: any): void { this.settleFor = b; this.finalFor = null; this.payMode = 'cash'; this.compReason = ''; }
+  startFinal(q: any): void { this.finalFor = q; this.settleFor = null; this.payMode = 'cash'; this.compReason = ''; this.billName = ''; this.billPhone = ''; this.resetCompPin(); }
+  startSettle(b: any): void { this.settleFor = b; this.finalFor = null; this.payMode = 'cash'; this.compReason = ''; this.resetCompPin(); }
+
+  // Settling as complimentary needs a manager's PIN (API SeatOrderingSettings:PinForComplimentary).
+  compPin = true;
+  compApproval: ManagerApproval = { approverId: null, pin: '' };
+
+  private resetCompPin(): void {
+    this.compApproval = { approverId: null, pin: '' };
+    complimentaryPinRequired(this.dinein).subscribe({ next: v => this.compPin = v });
+  }
+
+  get compPinMissing(): boolean {
+    return this.payMode === 'complementary' && this.compPin && !(this.compApproval.approverId && this.compApproval.pin);
+  }
+
+  private compApprovalBody(comp: boolean): { approverId: number | null; approverPin: string | null } {
+    return comp ? { approverId: this.compApproval.approverId, approverPin: this.compApproval.pin } : { approverId: null, approverPin: null };
+  }
 
   finalize(kind: 'printed' | 'settle'): void {
     const comp = this.payMode === 'complementary';
@@ -431,7 +450,8 @@ export class ClubBillsComponent implements OnInit, OnDestroy {
       billName: this.billName || null,
       phone: this.billPhone || null,
       iscomplementary: kind === 'settle' && comp,
-      complementaryreason: comp ? this.compReason : null
+      complementaryreason: comp ? this.compReason : null,
+      ...this.compApprovalBody(kind === 'settle' && comp)
     }).subscribe({
       next: (r: any) => { this.busy = false; this.finalFor = null; this.alert.showAlert('Final bill', r?.message || 'Bill generated'); this.load(0); },
       error: (e: any) => { this.busy = false; this.fail(e); }
@@ -452,7 +472,8 @@ export class ClubBillsComponent implements OnInit, OnDestroy {
       notes: null,
       iscomplementary: comp,
       complementaryreason: comp ? this.compReason : null,
-      orderids: []
+      orderids: [],
+      ...this.compApprovalBody(comp)
     }).subscribe({
       next: () => { this.busy = false; this.settleFor = null; this.loadBills(); this.load(0); },
       error: (e: any) => { this.busy = false; this.fail(e); }

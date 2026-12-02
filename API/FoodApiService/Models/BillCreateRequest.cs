@@ -79,4 +79,11 @@ public class BillCreateRequest
     public int? Branchid { get; set; }
 
     public int? Outletid { get; set; }
+
+    // Manager approval for a complimentary bill (SeatOrderingSettings:PinForComplimentary).
+    [JsonPropertyName("approverid")]
+    public int? ApproverId { get; set; }
+
+    [JsonPropertyName("approverpin")]
+    public string? ApproverPin { get; set; }
 }

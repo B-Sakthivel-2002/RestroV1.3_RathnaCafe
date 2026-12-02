@@ -502,6 +502,7 @@ public class ReportsController : ControllerBase
     {
         [DineinEvents.ItemCancelled] = "Item cancelled",
         [DineinEvents.PaymentModeChanged] = "Payment mode changed",
+        [DineinEvents.ComplimentaryApproved] = "Complimentary approved",
         [DineinEvents.SeatMoved] = "Seat moved",
         [DineinEvents.SeatTransferred] = "Seat transferred",
         [DineinEvents.SeatReleased] = "Seat released",

@@ -41,7 +41,7 @@ public class DineinController : ControllerBase
         return Ok(new
         {
             status = "Success",
-            data = new { s.Enabled, s.ReasonRequired, s.PinAfterKot, s.PinForPaymentChange, s.PartyCodePrefix, s.CaptainSeesOwnTablesOnly, s.Colours, s.QuickNotes, s.MaxSeatsPerTable }
+            data = new { s.Enabled, s.ReasonRequired, s.PinAfterKot, s.PinForPaymentChange, s.PinForComplimentary, s.PartyCodePrefix, s.CaptainSeesOwnTablesOnly, s.Colours, s.QuickNotes, s.MaxSeatsPerTable }
         });
     }
 

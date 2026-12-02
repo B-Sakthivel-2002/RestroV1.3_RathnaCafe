@@ -7,6 +7,8 @@ import { Router, RouterModule } from '@angular/router';
 import { BsModalRef, BsModalService } from 'ngx-bootstrap/modal';
 import { AlertService } from '@appservices/alert.service';
 import { StateService } from '@appservices/state.service';
+import { DineinService } from '@appservices/dinein.service';
+import { ManagerApproval, ManagerPinComponent, complimentaryPinRequired } from '../shared/component/manager-pin.component';
 
 interface PostBillType {
 status: string,
@@ -25,7 +27,7 @@ export interface Order {
 @Component({
   selector: 'app-take-away',
   standalone: true,
-  imports: [CommonModule,FormsModule,RouterModule],
+  imports: [CommonModule,FormsModule,RouterModule,ManagerPinComponent],
    providers:[BsModalService,AlertService],
   template: `
       <div class="wrapper">
@@ -320,6 +322,7 @@ export interface Order {
 					</textarea>
 				</div>
 		    </div>
+         @if (compPin && postBill.iscomplementary) { <app-manager-pin [value]="compApproval"></app-manager-pin> }
        </div>
 
        
@@ -329,9 +332,10 @@ export interface Order {
             class="btn btn-primary"
             [disabled]="
               (postBill.status == 'paid' && !(postBill.paidamount && postBill.paymentmode)) ||
-              (postBill.status == 'unpaid' && !(postBill.iscomplementary)) || (postBill.status == '')
+              (postBill.status == 'unpaid' && !(postBill.iscomplementary)) || (postBill.status == '') ||
+              (compPin && postBill.iscomplementary && !(compApproval.approverId && compApproval.pin))
             "
-            (click)="updateNewBill(pagedOrderList[selectedOrderId].billid,pagedOrderList[selectedOrderId].orders,pagedOrderList[selectedOrderId].lifecyclestatus)">
+            (click)="saveSettle(pagedOrderList[selectedOrderId].billid,pagedOrderList[selectedOrderId].orders,pagedOrderList[selectedOrderId].lifecyclestatus)">
             Save
           </button>           
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" (click)="settleModalRef?.hide()">Close</button> 
@@ -500,7 +504,7 @@ getOrderIds(inputList:Order[]){
   return result.toString();
 }
 
-  constructor(private stateService:StateService,private alertService:AlertService,private router:Router,private query:QueryService,private changeDef:ChangeDetectorRef,private modalService:BsModalService){
+  constructor(private stateService:StateService,private alertService:AlertService,private router:Router,private query:QueryService,private changeDef:ChangeDetectorRef,private modalService:BsModalService,private dinein:DineinService){
 
   }
 
@@ -518,7 +522,7 @@ getOrderIds(inputList:Order[]){
         break;
 
         case 'updateBill' :
-        this.settleModalRef = this.modalService.show(template);    
+        this.settleModalRef = this.modalService.show(template); this.compApproval = { approverId: null, pin: "" }; complimentaryPinRequired(this.dinein).subscribe({ next: (v) => this.compPin = v });    
         break;
 
       }
@@ -642,7 +646,9 @@ async updateNewBill(inputBillId: any,orders:[],billStatus:string){
 	    notes:this.postBill.notes,
       iscomplementary:this.postBill.iscomplementary,
       complementaryreason:this.postBill.complementaryreason	,
-      orderids:orders   
+      approverid: this.postBill.iscomplementary ? this.compApproval.approverId : null,
+      approverpin: this.postBill.iscomplementary ? this.compApproval.pin : null,
+      orderids:(orders || []).map((o:any) => o.orderid ?? o)   
     }   
    
     this.query.updateBillList(updateBillObj).subscribe({      
@@ -663,6 +669,18 @@ async updateNewBill(inputBillId: any,orders:[],billStatus:string){
     })
   }
 
+
+  // Complimentary bills need a manager's PIN (checked here first, then again by the API).
+  compPin = true;
+  compApproval: ManagerApproval = { approverId: null, pin: '' };
+
+  saveSettle(billId: any, orders: any, billStatus: string) {
+    if (!(this.compPin && this.postBill.iscomplementary)) { this.updateNewBill(billId, orders, billStatus); return; }
+    this.dinein.verifyPin(this.compApproval.approverId!, this.compApproval.pin).subscribe({
+      next: () => this.updateNewBill(billId, orders, billStatus),
+      error: (e: any) => this.alertService.showAlert('Manager approval', e?.error?.message || 'Wrong PIN')
+    });
+  }
 
   handleUpdatePost(){
       this.getOrderByDate();
