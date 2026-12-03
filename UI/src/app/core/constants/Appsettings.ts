@@ -161,92 +161,24 @@ export const menuList ={
       name: "Master",
       url: "/master",
       icon: "pi pi-database icon",
+      // "group" = the heading the item is listed under (columns in the top menu, headings in the sidebar).
       submenu: [
-        {
-          name: "Waitlist & Tables",
-          url: "/waitlist",
-          icon: ""
-        },
-        {
-          name: "Dine-in setup",
-          url: "/dinein-setup",
-          icon: ""
-        },
-        {
-          name: "Token Booking",
-          url: "/token-booking",
-          icon: ""
-        },
-        {
-          name: "Token Display (TV)",
-          url: "/token-display",
-          icon: ""
-        },
-        {
-          name: "Take-away Display (TV)",
-          url: "/takeaway-display",
-          icon: ""
-        },
-        {
-          name: "Branch",
-          url: "/branch",
-          icon: "user"
-        },
-       {
-          name: "Users",
-          url: "/users",
-          icon: "user"
-        },
-        {
-          name: "Floors",
-          url: "/floors",
-          icon: "user"
-        },
-        {
-          name: "Tables",
-          url: "/tables",
-          icon: "user"
-        },
-        {
-          name: "Kitchens",
-          url: "/kitchens",
-          icon: "user"
-        },
-        {
-          name: "Categories",
-          url: "/categories",
-          icon: "user"
-        },
-        {
-          name: "Customers",
-          url: "/customers",
-          icon: "preferences"
-        },
-        {
-          name: "Menu List",
-          url: "/menu-list",
-          icon: "preferences"
-        },
-        {
-          name: "Orders Type",
-          url: "/order-type",
-          icon: "preferences"
-        },
-        {
-          name: "Tax",
-          url: "/tax",
-          icon: "preferences"
-        },
-        {
-          name: "Discount",
-          url: "/discount",
-          icon: "preferences"
-        },
-        {
-          name: "Extra Charge",
-          url: "/extra-charge",
-          icon: "preferences"
-        }
+        { group: "Outlet", name: "Branch", url: "/branch", icon: "" },
+        { group: "Outlet", name: "Floors", url: "/floors", icon: "" },
+        { group: "Outlet", name: "Tables", url: "/tables", icon: "" },
+        { group: "Outlet", name: "Kitchens", url: "/kitchens", icon: "" },
+        { group: "Menu & Pricing", name: "Categories", url: "/categories", icon: "" },
+        { group: "Menu & Pricing", name: "Menu List", url: "/menu-list", icon: "" },
+        { group: "Menu & Pricing", name: "Order Types", url: "/order-type", icon: "" },
+        { group: "Menu & Pricing", name: "Discount", url: "/discount", icon: "" },
+        { group: "Menu & Pricing", name: "Extra Charge", url: "/extra-charge", icon: "" },
+        { group: "Dine-in & Waitlist", name: "Dine-in setup", url: "/dinein-setup", icon: "" },
+        { group: "Dine-in & Waitlist", name: "Waitlist & Tables", url: "/waitlist", icon: "" },
+        { group: "Dine-in & Waitlist", name: "Token Booking", url: "/token-booking", icon: "" },
+        { group: "People", name: "Users", url: "/users", icon: "" },
+        { group: "People", name: "Customers", url: "/customers", icon: "" },
+        { group: "TV Displays", name: "Token Display (TV)", url: "/token-display", icon: "" },
+        { group: "TV Displays", name: "Take-away Display (TV)", url: "/takeaway-display", icon: "" }
       ]
     },
     {
@@ -425,32 +357,11 @@ export const captainMenuList ={
       url: "/master",
       icon: "pi pi-database icon",
       submenu: [
-        {
-          name: "Waitlist & Tables",
-          url: "/waitlist",
-          icon: ""
-        },
-        {
-          name: "Token Booking",
-          url: "/token-booking",
-          icon: ""
-        },
-        {
-          name: "Token Display (TV)",
-          url: "/token-display",
-          icon: ""
-        },
-        {
-          name: "Take-away Display (TV)",
-          url: "/takeaway-display",
-          icon: ""
-        },        
-        
-        {
-          name: "Customers",
-          url: "/customers",
-          icon: "preferences"
-        }
+        { group: "Dine-in & Waitlist", name: "Waitlist & Tables", url: "/waitlist", icon: "" },
+        { group: "Dine-in & Waitlist", name: "Token Booking", url: "/token-booking", icon: "" },
+        { group: "People", name: "Customers", url: "/customers", icon: "" },
+        { group: "TV Displays", name: "Token Display (TV)", url: "/token-display", icon: "" },
+        { group: "TV Displays", name: "Take-away Display (TV)", url: "/takeaway-display", icon: "" }
       ]
     },
     {
@@ -499,13 +410,8 @@ export const chefMenuList ={
       name: "Master",
       url: "/master",
       icon: "pi pi-database icon",
-      submenu: [        
-        
-        {
-          name: "Customers",
-          url: "/customers",
-          icon: "preferences"
-        }
+      submenu: [
+        { group: "People", name: "Customers", url: "/customers", icon: "" }
       ]
     },
     {
@@ -549,7 +455,7 @@ export const managerMenuList ={
     ...chefMenuList.menu.map((m: any) => m.name === "Report"
       ? { ...m, submenu: [{ name: "Cancellation Report", url: "/cancellation-report", icon: "" }] }
       : m.name === "Master"
-        ? { ...m, submenu: [{ name: "Dine-in setup", url: "/dinein-setup", icon: "" }, ...m.submenu] }
+        ? { ...m, submenu: [{ group: "Dine-in & Waitlist", name: "Dine-in setup", url: "/dinein-setup", icon: "" }, ...m.submenu] }
         : m)
   ]
 }

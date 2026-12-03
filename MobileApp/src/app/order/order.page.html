@@ -36,6 +36,9 @@
         @for (s of p.seats || []; track s.seatid) {
           <button class="pill" [class.active]="partySeatId() === s.seatid" (click)="partySeatId.set(s.seatid)">{{ s.seatname }}</button>
         }
+        @if (canClearParty()) {
+          <button class="pill danger" [disabled]="clearingParty()" (click)="clearParty()">✕ Clear party</button>
+        }
       </div>
     </ion-toolbar>
   }
@@ -241,19 +244,24 @@
         @if (sent().length || hasDraft()) {
           <div class="card">
             <div class="card-title"><ion-icon name="pricetag-outline"></ion-icon> Discount</div>
-            <div class="disc">
-              <button class="pill" [class.active]="discountIndex() === -1" (click)="chooseDiscount(-1)">None</button>
-              @for (d of discounts(); track d.discountid; let i = $index) {
-                <button class="pill" [class.active]="discountIndex() === i" (click)="chooseDiscount(i)">{{ discountLabel(d) }}</button>
-              }
-            </div>
+            <!-- Automatic: every active discount whose range fits the bill. "customize" = a typed extra amount. -->
+            @for (a of totals().discounts || []; track $index) {
+              <div class="auto-disc"><span>{{ a.discountname }}</span><span class="money">− ₹{{ a.amount | number:'1.2-2' }}</span></div>
+            } @empty {
+              <small class="muted">No discount applies to this bill.</small>
+            }
+            @if (customIndex() >= 0) {
+              <div class="disc">
+                <button class="pill" [class.active]="discountIndex() === -1" (click)="chooseDiscount(-1)">No extra</button>
+                <button class="pill" [class.active]="discountIndex() === customIndex()" (click)="chooseDiscount(customIndex())">Extra amount</button>
+              </div>
+            }
             @if (selectedDiscount()?.discountname === 'customize') {
               <div class="custom">
                 <input type="number" inputmode="decimal" min="0" [ngModel]="customDiscount()" (ngModelChange)="customDiscount.set($event)" placeholder="Amount ₹" />
                 <button class="btn sm soft" (click)="applyCustom()">Apply</button>
               </div>
             }
-            @if (discountNote()) { <small class="warn">{{ discountNote() }}</small> }
 
             <div class="totals">
               <div><span>Sub total</span><span class="money">₹{{ totals().subtotal | number:'1.2-2' }}</span></div>

@@ -73,6 +73,59 @@
 }
 .order-content .lft .mn-ls-vw .ls-vw:hover .spl-icon{ background: var(--rp-primary-hover); }
 
+/* ---------- item card polish: code chip, primary price ---------- */
+.order-content .lft .mn-ls-vw .ls-vw{
+  position: relative;
+  overflow: hidden;
+  padding: 12px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--rp-primary) 10%, var(--rp-border, #e6e8f0));
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--rp-primary) 5%, transparent) 0%, transparent 45%),
+    var(--rp-surface-solid, #fff);
+  box-shadow: 0 1px 2px rgba(20, 24, 60, .05), 0 4px 14px rgba(20, 24, 60, .05);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.order-content .lft .mn-ls-vw .ls-vw:hover{
+  border-color: color-mix(in srgb, var(--rp-primary) 35%, transparent);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--rp-primary) 18%, transparent);
+}
+.order-content .lft .mn-ls-vw .ls-vw .ls-vw-code{
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--rp-primary);
+  background: color-mix(in srgb, var(--rp-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rp-primary) 22%, transparent);
+  &::before{ content: "#"; opacity: .55; }
+}
+.order-content .lft .mn-ls-vw .ls-vw h4{
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--rp-text);
+}
+.order-content .lft .mn-ls-vw .ls-vw .ls-vw-ft{
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--rp-primary) 15%, var(--rp-border, #e6e8f0));
+}
+.order-content .lft .mn-ls-vw .ls-vw .ls-vw-price{
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--rp-primary);
+  .icon{ font-size: 12px; opacity: .8; }
+}
+.order-content .lft .mn-ls-vw .ls-vw .spl-icon{
+  transition: transform .15s ease, background .15s ease;
+}
+.order-content .lft .mn-ls-vw .ls-vw:hover .spl-icon{ transform: rotate(90deg) scale(1.08); }
+
 /* ---------- item grid (wide screens) ----------
    Categories stay the vertical list on the left (styles.scss); the items beside them fill a grid. */
 @media (min-width: 1200px){

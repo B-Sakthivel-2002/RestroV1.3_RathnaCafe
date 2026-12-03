@@ -178,6 +178,9 @@
       <button class="btn outline block" (click)="sheet.set({ kind: 'transfer', seat: s.seat, party: s.party })">Transfer to another party</button>
       <button class="btn outline block" (click)="addSeatsMode(s.party)">Add seats to {{ s.party?.partycode }}</button>
       <button class="btn danger block" (click)="release()">Release seat</button>
+      @if (s.party?.status === 'open' && !s.party?.orders) {
+        <button class="btn danger block" [disabled]="busy()" (click)="clearParty(s.party)">Clear party {{ s.party?.partycode }}</button>
+      }
     } @else if (s.kind === 'move') {
       <h3>Move {{ s.seat.seatname }}</h3>
       <p class="muted">Tap the free seat the guest moved to. Items for {{ s.seat.seatname }} follow.</p>

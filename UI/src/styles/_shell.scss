@@ -396,3 +396,20 @@
   .rp-side, .rp-side-backdrop{ display: none !important; }
   .rp-shell{ padding-left: 0 !important; }
 }
+
+/* Grouped submenu in the sidebar / flyout (e.g. Master > Outlet > Branch): groups expand in place */
+.rp-sub .rp-sub-group{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 600;
+  .rp-caret{ font-size: 11px; opacity: .6; transition: transform .15s ease; }
+  &.open .rp-caret{ transform: rotate(180deg); }
+  &.has-active{ color: var(--rp-primary); }
+}
+.rp-sub .rp-sub-nested{ padding-left: 28px; font-size: .95em; }
+.rp-sub.rp-flyout:not(.rp-flyout-cols){ max-height: calc(100vh - 16px); overflow-y: auto; }

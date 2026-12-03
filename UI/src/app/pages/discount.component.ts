@@ -41,6 +41,7 @@ import { debounceTime, finalize } from 'rxjs';
                         <th>Range status</th>
                         <th scope="col">Range From</th> 
                         <th scope="col">Range To</th> 
+                        <th scope="col">Status</th>
                         @if(isOutletOwner){<th scope="col">Branch</th>}
                         <th scope="col" style="width:200px" >Action</th>
                       </tr>
@@ -57,6 +58,7 @@ import { debounceTime, finalize } from 'rxjs';
                            <td>{{fs.discountrangestatus}}</td> 
                           <td>{{fs.discountfrom ? fs.discountfrom :'-'}}</td> 
                           <td>{{fs.discountto ? fs.discountto :'-'}}</td> 
+                          <td [ngClass]="fs.active !== false ? 'status-on' : 'status-off'">{{ fs.discountname == 'customize' ? 'Manual' : (fs.active !== false ? 'Auto' : 'Off') }}</td>
                           @if(isOutletOwner){<td>{{fs.branchid | branchName | async}}</td>}
                           <td class="custom-btn">  
                             <button type="button" class="btn btn-primary" (click)="setdiscountList('edit',fs.discountid);openModal(discountTemplate);">
@@ -112,7 +114,10 @@ import { debounceTime, finalize } from 'rxjs';
                 <label for="discountrangestatus" name="discountrangestatus" class="col-form-label" >
                    <input type="checkbox" value ="" formControlName="discountrangestatus" />
                   Enable Discount Range</label>
-                  
+                <div class="form-check form-switch mt-1">
+                  <input class="form-check-input" type="checkbox" id="discountActive" formControlName="active" />
+                  <label class="form-check-label" for="discountActive">Active (applied automatically)</label>
+                </div>
               </div>
 
             </div>
@@ -155,7 +160,9 @@ import { debounceTime, finalize } from 'rxjs';
                 </div>
                     <div class="col-md-12">
                       <div class="alert alert-info">  
-                          <small>Note: If the discount range is enabled, the discount will be applied only when the order amount falls within the specified range. <br>
+                          <small>Every <b>active</b> discount is applied to the bill automatically; several active discounts add up.
+                          If the discount range is enabled, it applies only when the bill amount (after tax) is inside the range. <br>
+                          A discount named <b>customize</b> is never automatic: it lets the cashier type an amount on the order screen. <br>
                           Please confirm the Discount Rate and Discount Type (Percentage / Flat).</small>
                         </div>
                   </div>
@@ -190,7 +197,8 @@ export class DiscountComponent {
       discounttype: 'percentage',
       discountrangestatus:false,
       discountfrom: '',
-      discountto: ''
+      discountto: '',
+      active: true
   }
   constructor(private changeDetectRef:ChangeDetectorRef,private alertService: AlertService,private modalService: BsModalService,private query:QueryService,private fb:FormBuilder,private cdref: ChangeDetectorRef,private stateService:StateService){
 
@@ -209,7 +217,8 @@ export class DiscountComponent {
         discounttype:[this.initialDiscountValues.discounttype,Validators.required],
         discountrangestatus:[this.initialDiscountValues.discountrangestatus,Validators.required],
         discountfrom:[this.initialDiscountValues.discountfrom],
-        discountto:[this.initialDiscountValues.discountto]
+        discountto:[this.initialDiscountValues.discountto],
+        active:[this.initialDiscountValues.active]
     })
 
    this.validateRangeStatus();
@@ -312,6 +321,7 @@ export class DiscountComponent {
     this.stateService.setLoadingState(true);
     this.query.deleteDiscount(id).subscribe({
       next:((res:any)=>{
+        this.query.clearDiscountCache();
         console.log(res,'result');
         this.getdiscountList();
         this.changeDetectRef.detectChanges();
@@ -350,7 +360,12 @@ export class DiscountComponent {
         this.discountForm.patchValue({
           discountid: localdiscountForm[0].discountid,
           discountname: localdiscountForm[0].discountname,
-		  discountrate: localdiscountForm[0].discountrate
+          discountrate: localdiscountForm[0].discountrate,
+          discounttype: localdiscountForm[0].discounttype || 'percentage',
+          discountrangestatus: !!localdiscountForm[0].discountrangestatus,
+          discountfrom: localdiscountForm[0].discountfrom ?? '',
+          discountto: localdiscountForm[0].discountto ?? '',
+          active: localdiscountForm[0].active !== false
         });
       } else {
         console.error('discount data not found for id:', inputId);
@@ -371,6 +386,7 @@ export class DiscountComponent {
       ...this.discountForm.value,
       discountto:this.discountForm.value.discountto || null,
       discountfrom:this.discountForm.value.discountfrom || null,
+      active:this.discountForm.value.active !== false,
       branchid: branchid,
       outletid: outletid
     };
@@ -380,6 +396,7 @@ export class DiscountComponent {
 
       request$.subscribe({
         next: (res: any) => {
+          this.query.clearDiscountCache();
           console.log(res, '--set-categories');
           this.discountModalRef?.hide();
           this.getdiscountList(); // Refresh list

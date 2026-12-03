@@ -177,6 +177,9 @@ type View = 'cards' | 'plan';
           <button type="button" class="btn btn-outline-secondary w-100" (click)="pending.kind = 'transfer'">Transfer to another party</button>
           <button type="button" class="btn btn-outline-secondary w-100" (click)="addSeatsMode(pending.party)">Add seats to {{ pending.party?.partycode }}</button>
           <button type="button" class="btn btn-outline-danger w-100" (click)="release()">Release seat</button>
+          @if (pending.party?.status === 'open' && !pending.party?.orders) {
+            <button type="button" class="btn btn-danger w-100" [disabled]="busy" (click)="clearParty(pending.party)">Clear party {{ pending.party?.partycode }}</button>
+          }
           <button type="button" class="btn btn-link w-100" (click)="pending = null">Close</button>
         } @else if (pending.kind === 'move') {
           <h3>Move {{ pending.seat.seatname }}</h3>
@@ -429,6 +432,18 @@ export class SeatBoardComponent implements OnInit, OnDestroy {
     this.alert.showAlert('Release seat', `Release ${p.seat.seatname} from ${p.party.partycode}? The party keeps its items.`, () => {
       this.dinein.releaseSeat(p.party.partyid, p.seat.seatid).subscribe({
         next: () => { this.pending = null; this.load(); }, error: (e: any) => this.fail(e)
+      });
+    });
+  }
+
+  // Clear party: created by mistake, nothing ordered yet. Frees all its seats.
+  clearParty(p: any): void {
+    if (!p) return;
+    this.alert.showAlert('Clear party', `Clear ${p.partycode}? All its seats are freed.`, () => {
+      this.busy = true;
+      this.dinein.closeParty(p.partyid).subscribe({
+        next: () => { this.busy = false; this.pending = null; this.load(); },
+        error: (e: any) => { this.busy = false; this.fail(e); },
       });
     });
   }

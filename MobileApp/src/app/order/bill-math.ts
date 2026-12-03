@@ -8,62 +8,61 @@ export interface Totals {
   discount: number;
   extraamount: number;
   total: number;
+  /** Discounts applied: { discountname, amount }. */
+  discounts?: { discountname: string; amount: number }[];
 }
 
-const TAX_MODE_KEY = 'taxInclusive';
-
-/** The server's BillingSettings:TaxInclusive, learnt from its totals (default: inclusive). */
-export function taxInclusive(): boolean {
-  try { return localStorage.getItem(TAX_MODE_KEY) !== 'false'; } catch { return true; }
+/** One bill line for the tax: its amount (qty x price) and its item's tax (item master: tax % + inclusive). */
+export interface BillLine {
+  amount: number;
+  taxpercent: number;
+  taxinclusive: boolean;
 }
 
-export function rememberTaxMode(totals: any): void {
-  if (totals && typeof totals.taxinclusive === 'boolean') {
-    try { localStorage.setItem(TAX_MODE_KEY, String(totals.taxinclusive)); } catch { }
-  }
-}
-
+// Item-wise tax, as the API: inclusive = taken out of the line's amount, exclusive = added on top;
+// an item without a tax % is not taxed. Then discount, then extra charges, each on the running total.
+// Discounts, as the API: every active discount (not "customize") whose range fits the bill amount after tax,
+// each on that amount, adding up; plus the typed "customize" amount; never more than the bill amount.
 export function previewTotals(
-  orderTotal: number, taxList: any[], discount: any | null, customDiscount: number, extraList: any[], typeId: number,
+  lines: BillLine[], discountList: any[], customDiscount: number, extraList: any[], typeId: number,
 ): Totals {
-  const inclusive = taxInclusive();
-  let running = orderTotal;
-  const out: Totals = { subtotal: parseFloat(running.toFixed(2)), tax: 0, discount: 0, extraamount: 0, total: 0 };
-
-  if (taxList.length && running) {
-    let taxSum = 0;
-    for (const x of taxList) {
-      const inRange = x.taxrangestatus ? x.taxfrom <= running && x.taxto >= running : true;
-      if (!inRange) continue;
-      let t = 0;
-      if (x.taxtype === 'percentage') {
-        t = inclusive ? running - running / (1 + x.taxrate / 100) : (running * x.taxrate) / 100;
-      } else if (x.taxtype === 'flat') {
-        t = x.taxrate;
-      }
-      if (t) {
-        if (!inclusive) running += Number(t) || 0;
-        taxSum += Number(t) || 0;
-      }
-    }
-    out.tax = parseFloat(taxSum.toFixed(2));
-    if (inclusive) out.subtotal = parseFloat((running - taxSum).toFixed(2));
-  }
-
-  if (discount) {
-    let d = 0;
-    if (discount.discountname == 'customize') {
-      d = Number(customDiscount) || 0;
+  let net = 0;
+  let taxSum = 0;
+  for (const l of lines) {
+    const amount = Number(l.amount) || 0;
+    const rate = Number(l.taxpercent) || 0;
+    if (rate > 0 && amount) {
+      const t = l.taxinclusive ? amount - amount / (1 + rate / 100) : (amount * rate) / 100;
+      net += l.taxinclusive ? amount - t : amount;
+      taxSum += t;
     } else {
-      const inRange = discount.discountrangestatus ? discount.discountfrom <= running && discount.discountto >= running : true;
-      if (inRange) {
-        if (discount.discounttype == 'percentage') d = (running * discount.discountrate) / 100;
-        else if (discount.discounttype == 'flat') d = discount.discountrate;
-      }
+      net += amount;
     }
-    running -= Number(d) || 0;
-    out.discount = parseFloat(Number(d).toFixed(2));
   }
+  let running = net + taxSum;
+  const out: Totals = { subtotal: parseFloat(net.toFixed(2)), tax: parseFloat(taxSum.toFixed(2)), discount: 0, extraamount: 0, total: 0 };
+
+  const billAmount = running;
+  let discountTotal = 0;
+  const applied: { discountname: string; amount: number }[] = [];
+  for (const d of discountList || []) {
+    if (d.active === false || d.discountname == 'customize') continue;
+    const inRange = d.discountrangestatus ? d.discountfrom <= billAmount && d.discountto >= billAmount : true;
+    if (!inRange || billAmount <= 0) continue;
+    const amt = d.discounttype == 'percentage' ? (billAmount * d.discountrate) / 100 : d.discounttype == 'flat' ? Number(d.discountrate) : 0;
+    if (!(amt > 0)) continue;
+    discountTotal += amt;
+    applied.push({ discountname: d.discountname, amount: parseFloat(amt.toFixed(2)) });
+  }
+  const custom = Number(customDiscount) || 0;
+  if (custom > 0) {
+    discountTotal += custom;
+    applied.push({ discountname: 'Custom', amount: custom });
+  }
+  discountTotal = Math.min(discountTotal, Math.max(billAmount, 0));
+  running -= discountTotal;
+  out.discount = parseFloat(discountTotal.toFixed(2));
+  out.discounts = applied;
 
   if (extraList.length && running) {
     let extra = 0;

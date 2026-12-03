@@ -71,10 +71,28 @@ public class BillPrintService
         var billItemIds = bill.Billdetails
             .SelectMany(d => d.Order?.Orderdetails ?? new List<Orderdetail>())
             .Select(od => od.Itemid).Distinct().ToList();
-        var itemNames = await _context.Items.AsNoTracking()
+        var itemInfo = await _context.Items.AsNoTracking()
             .Where(i => billItemIds.Contains(i.Itemid))
-            .Select(i => new { i.Itemid, i.Itemname })
-            .ToDictionaryAsync(i => i.Itemid, i => i.Itemname);
+            .Select(i => new { i.Itemid, i.Itemname, i.Taxpercent, i.Taxinclusive })
+            .ToDictionaryAsync(i => i.Itemid);
+        var itemNames = itemInfo.ToDictionary(i => i.Key, i => i.Value.Itemname);
+
+        // Tax by rate, from the bill's lines and their items' tax (each rate prints as CGST + SGST halves).
+        // If the items' tax changed since the bill was made, the rates no longer add up to the bill's tax:
+        // then one "Tax" line with the bill's own amount is printed instead.
+        var lines = bill.Billdetails
+            .SelectMany(d => d.Order?.Orderdetails ?? new List<Orderdetail>())
+            .Select(od => itemInfo.TryGetValue(od.Itemid, out var it)
+                ? new BillLine((double)(od.Sumofprice ?? od.Qty * od.Price), (double)(it.Taxpercent ?? 0m), it.Taxinclusive)
+                : new BillLine((double)(od.Sumofprice ?? od.Qty * od.Price), 0, true));
+        var taxByRate = lines.Where(l => l.TaxPercent > 0 && l.Amount != 0)
+            .GroupBy(l => l.TaxPercent)
+            .OrderBy(g => g.Key)
+            .Select(g => (Rate: (decimal)g.Key, Amount: (decimal)BillCalculator.ToFixed(
+                g.Sum(l => l.TaxInclusive ? l.Amount - l.Amount / (1 + l.TaxPercent / 100) : l.Amount * l.TaxPercent / 100), 2)))
+            .ToList();
+        decimal billTax = bill.Tax.GetValueOrDefault();
+        bool ratesMatch = Math.Abs(taxByRate.Sum(t => t.Amount) - billTax) <= 0.05m;
         var items = bill.Billdetails
             .SelectMany(d => d.Order?.Orderdetails ?? new List<Orderdetail>())
             .GroupBy(od => od.Itemid)
@@ -118,9 +136,11 @@ public class BillPrintService
                 y += 15f;
             }
 
-            // Bill number
+            // Bill number: "Invoice No" while the bill is only printed (not settled yet), "Bill No" once settled.
             string billNo = bill.Billnumber.Contains("-") ? bill.Billnumber.Split('-').Last() : bill.Billnumber;
-            graphics.DrawString("*** Bill No - " + billNo + " ***", boldFont, Brushes.Black, new RectangleF(left, y, width, 15f), centerFormat);
+            bool settled = bill.Lifecyclestatus == BillLifecycle.Finalized || bill.Lifecyclestatus == BillLifecycle.Complementary;
+            string noLabel = settled ? "Bill No" : "Invoice No";
+            graphics.DrawString($"*** {noLabel} - {billNo} ***", boldFont, Brushes.Black, new RectangleF(left, y, width, 15f), centerFormat);
             y += 15f;
 
             // Token number
@@ -206,15 +226,29 @@ public class BillPrintService
             graphics.DrawString($"{bill.Subtotal:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
             y += 15f;
 
-            decimal taxRate = 2.500m;
-            decimal halfTax = bill.Tax.GetValueOrDefault() / 2m;
-            graphics.DrawString($"CGST:{taxRate:F3}%", normalFont, Brushes.Black, left + 60f, y);
-            graphics.DrawString($"{halfTax:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
-            y += 15f;
-
-            graphics.DrawString($"SGST:{taxRate:F3}%", normalFont, Brushes.Black, left + 60f, y);
-            graphics.DrawString($"{halfTax:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
-            y += 15f;
+            // Item-wise tax: CGST + SGST (half each) per rate; nothing when the bill has no tax.
+            if (billTax != 0)
+            {
+                if (ratesMatch && taxByRate.Count > 0)
+                {
+                    foreach (var (rate, amount) in taxByRate)
+                    {
+                        decimal half = amount / 2m;
+                        graphics.DrawString($"CGST:{rate / 2m:0.###}%", normalFont, Brushes.Black, left + 60f, y);
+                        graphics.DrawString($"{half:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
+                        y += 15f;
+                        graphics.DrawString($"SGST:{rate / 2m:0.###}%", normalFont, Brushes.Black, left + 60f, y);
+                        graphics.DrawString($"{half:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
+                        y += 15f;
+                    }
+                }
+                else
+                {
+                    graphics.DrawString("Tax", normalFont, Brushes.Black, left + 60f, y);
+                    graphics.DrawString($"{billTax:F2}", normalFont, Brushes.Black, left + width, y, rightFormat);
+                    y += 15f;
+                }
+            }
 
             decimal discount = bill.Discount.GetValueOrDefault();
             if (discount != 0)

@@ -34,6 +34,10 @@ public class Billheader : IBranchScoped
 
     public int? Discountid { get; set; }
 
+    // The amount typed for the "customize" discount (on top of the automatic discounts); kept so a
+    // reopened bill gets the same amount again.
+    public decimal? Customdiscount { get; set; }
+
     public decimal? Paidamount { get; set; }
 
     public string? Paymentmode { get; set; }

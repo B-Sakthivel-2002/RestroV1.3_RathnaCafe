@@ -7,13 +7,16 @@ namespace FoodApiService.Service;
 // appsettings "BillingSettings".
 public class BillingSettings
 {
-    // true = item prices include tax (tax is taken out of the price), false = tax is added on top.
+    // No longer used: tax is item-wise (item.taxpercent / item.taxinclusive in the item master).
     public bool TaxInclusive { get; set; } = true;
 
     // true = Express Stall orders (branch.expressstall on, order type "Express Stall") get no tax at all;
     // every other order type is taxed as before. Off by default.
     public bool ExpressStallNoTax { get; set; } = false;
 }
+
+// One bill line for the tax: its amount (qty x price) and its item's tax.
+public record BillLine(double Amount, double TaxPercent, bool TaxInclusive);
 
 public class BillCalcResult
 {
@@ -23,10 +26,17 @@ public class BillCalcResult
     public double ExtraAmount { get; set; }
     // Whole rupees, as the order screen always showed it.
     public double Total { get; set; }
+    // true when every taxed line has its tax inside the price (kept for older clients).
     public bool TaxInclusive { get; set; }
+    // Tax by rate: { rate, amount } (the bill print splits each into CGST + SGST halves).
     public List<object> Taxes { get; set; } = new();
     public List<object> ExtraCharges { get; set; } = new();
+    // Discounts applied: { discountid, discountname, amount } (automatic ones, then the typed amount).
+    public List<object> Discounts { get; set; } = new();
+    // The bill's discount id: the "customize" discount when an amount was typed, else the first automatic one.
     public int? DiscountId { get; set; }
+    // The typed "customize" amount that was applied (0 = none).
+    public double CustomDiscount { get; set; }
 
     // Amounts as the order screen reads them.
     public object ToResponse() => new
@@ -36,14 +46,24 @@ public class BillCalcResult
         discount = Discount,
         extraamount = ExtraAmount,
         total = Total,
-        taxinclusive = TaxInclusive
+        taxinclusive = TaxInclusive,
+        taxes = Taxes,
+        discounts = Discounts
     };
 }
 
-// Bill totals, calculated on the server. This is the order screen's former calculatetotalprice()
-// ported step by step WITHOUT changing the maths: JavaScript numbers are doubles, so this uses double,
-// rounds like Number.toFixed, and keeps the same order (taxes -> discount -> extra charges, each on the
-// running total). See CalculateAsync for the inputs.
+// Bill totals, calculated on the server. Order: item-wise tax -> discount -> extra charges (each on the
+// running total); the total is rounded to a whole rupee. double + Number.toFixed rounding, as the order
+// screens' estimate (UI order.component previewTotals, MobileApp bill-math.ts) does the same steps.
+//
+// Item-wise tax: each item carries its own tax % (none = not taxed) and inclusive / exclusive:
+//   inclusive: tax = amount - amount / (1 + rate/100), the line's net = amount - tax
+//   exclusive: tax = amount x rate/100 on top, the line's net = amount
+// Sub total = sum of the nets, Tax = sum of the taxes; the running total = Sub total + Tax.
+//
+// Discounts are automatic: every ACTIVE discount of the branch (except "customize") whose range includes the
+// bill amount (after tax) is applied, each worked out on that same amount, and they add up. "customize" is
+// the cashier's typed amount, added on top when chosen. The discount never goes past the bill amount.
 public class BillCalculator
 {
     public const string CustomDiscountName = "customize";
@@ -58,86 +78,80 @@ public class BillCalculator
         Settings = configuration.GetSection("BillingSettings").Get<BillingSettings>() ?? new BillingSettings();
     }
 
-    // orderTotals: the totalprice of every order on the bill. orderTypeId: picks the extra charges.
-    // discountId: the chosen discount (null = none); customDiscount: the amount typed for the "customize" discount.
-    public async Task<BillCalcResult> CalculateAsync(int branchId, IEnumerable<double> orderTotals, int? orderTypeId,
+    // lines: every item line on the bill. orderTypeId: picks the extra charges.
+    // discountId: the "customize" discount when the cashier typed an amount (other ids are ignored: those discounts
+    // apply by themselves); customDiscount: that typed amount.
+    public async Task<BillCalcResult> CalculateAsync(int branchId, IEnumerable<BillLine> lines, int? orderTypeId,
         int? discountId, double? customDiscount)
     {
-        // Same lists the order screen loaded (Tax / Discounts / Extracharge APIs: the branch's rows, by id).
-        var taxes = await _context.Taxes.AsNoTracking().Where(t => t.Branchid == branchId).OrderBy(t => t.Taxid).ToListAsync();
-        // BillingSettings:ExpressStallNoTax: Express Stall orders are not taxed (the maths is otherwise unchanged).
-        if (Settings.ExpressStallNoTax && orderTypeId is int typeId && await IsExpressStallTypeAsync(typeId))
-            taxes = new List<Tax>();
+        // BillingSettings:ExpressStallNoTax: Express Stall orders are not taxed.
+        bool noTax = Settings.ExpressStallNoTax && orderTypeId is int typeId && await IsExpressStallTypeAsync(typeId);
+        if (noTax)
+            lines = lines.Select(l => l with { TaxPercent = 0 });
         var extras = await _context.Extracharges.AsNoTracking().Where(e => e.Branchid == branchId).OrderBy(e => e.Extrachargeid).ToListAsync();
-        var discount = discountId is > 0
-            ? await _context.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Discountid == discountId && d.Branchid == branchId)
-            : null;
+        var discounts = await _context.Discounts.AsNoTracking().Where(d => d.Branchid == branchId).OrderBy(d => d.Discountid).ToListAsync();
+        var custom = discountId is > 0 ? discounts.FirstOrDefault(d => d.Discountid == discountId && d.Discountname == CustomDiscountName) : null;
 
-        return Compute(orderTotals, taxes, extras, discount, orderTypeId, customDiscount, Settings.TaxInclusive);
+        return Compute(lines, extras, discounts, custom, customDiscount, orderTypeId);
     }
 
-    // The arithmetic only (no database): lists in the order the screen had them.
-    public static BillCalcResult Compute(IEnumerable<double> orderTotals, IReadOnlyList<Tax> taxes, IReadOnlyList<Extracharge> extras,
-        Discount? discount, int? orderTypeId, double? customDiscount, bool inclusive)
+    // The arithmetic only (no database).
+    public static BillCalcResult Compute(IEnumerable<BillLine> lines, IReadOnlyList<Extracharge> extras,
+        IReadOnlyList<Discount> discounts, Discount? customDiscountRow, double? customDiscount, int? orderTypeId)
     {
-        var result = new BillCalcResult { TaxInclusive = inclusive, DiscountId = discount?.Discountid };
+        var result = new BillCalcResult();
 
-        // let localtotalprice = orders.reduce((sum, order) => sum + (Number(order.totalprice) || 0), 0)
-        double local = 0;
-        foreach (var t in orderTotals)
-            local += double.IsNaN(t) ? 0 : t;
-        result.SubTotal = ToFixed(local, 2);
-
-        // Taxes: inclusive = taken out of the total, exclusive = added to the running total.
-        if (taxes.Count > 0 && local != 0)
+        double net = 0, tax = 0;
+        bool anyTaxed = false, allInclusive = true;
+        var byRate = new SortedDictionary<double, double>();
+        foreach (var line in lines)
         {
-            double localTax = 0;
-            foreach (var x in taxes)
+            double amount = double.IsNaN(line.Amount) ? 0 : line.Amount;
+            double rate = line.TaxPercent;
+            if (rate > 0 && amount != 0)
             {
-                bool inRange = x.Taxrangestatus == true ? N(x.Taxfrom) <= local && N(x.Taxto) >= local : true;
-                if (!inRange) continue;
-                double amount = 0;
-                double rate = N(x.Taxrate);
-                if (x.Taxtype == "percentage")
-                    amount = inclusive ? local - local / (1 + rate / 100) : local * rate / 100;
-                else if (x.Taxtype == "flat")
-                    amount = rate;
-                if (amount != 0 && !double.IsNaN(amount))
-                {
-                    if (!inclusive) local += amount;
-                    localTax += amount;
-                    result.Taxes.Add(new { taxid = x.Taxid, taxname = x.Taxname, amount = ToFixed(amount, 2) });
-                }
-            }
-            result.Tax = ToFixed(localTax, 2);
-            if (inclusive)
-                result.SubTotal = ToFixed(local - localTax, 2);
-        }
-
-        // Discount on the running total (after tax).
-        if (discount != null)
-        {
-            if (discount.Discountname == CustomDiscountName)
-            {
-                double custom = customDiscount is double c && !double.IsNaN(c) ? c : 0;
-                result.Discount = ToFixed(custom, 2);
-                local -= custom;
+                double t = line.TaxInclusive ? amount - amount / (1 + rate / 100) : amount * rate / 100;
+                net += line.TaxInclusive ? amount - t : amount;
+                tax += t;
+                byRate[rate] = byRate.GetValueOrDefault(rate) + t;
+                anyTaxed = true;
+                allInclusive &= line.TaxInclusive;
             }
             else
-            {
-                bool inRange = discount.Discountrangestatus == true ? N(discount.Discountfrom) <= local && N(discount.Discountto) >= local : true;
-                if (inRange)
-                {
-                    double amount = 0;
-                    if (discount.Discounttype == "percentage")
-                        amount = local * N(discount.Discountrate) / 100;
-                    else if (discount.Discounttype == "flat")
-                        amount = N(discount.Discountrate);
-                    local -= amount;
-                    result.Discount = ToFixed(amount, 2);
-                }
-            }
+                net += amount;
         }
+        result.TaxInclusive = anyTaxed && allInclusive;
+        result.SubTotal = ToFixed(net, 2);
+        result.Tax = ToFixed(tax, 2);
+        foreach (var (rate, amount) in byRate)
+            result.Taxes.Add(new { rate, amount = ToFixed(amount, 2) });
+        double local = net + tax;
+
+        // Automatic discounts: every active one in range, each on the bill amount after tax; then the typed amount.
+        double billAmount = local;
+        double discountTotal = 0;
+        foreach (var d in discounts)
+        {
+            if (!d.Active || d.Discountname == CustomDiscountName) continue;
+            bool inRange = d.Discountrangestatus == true ? N(d.Discountfrom) <= billAmount && N(d.Discountto) >= billAmount : true;
+            if (!inRange || billAmount <= 0) continue;
+            double amount = d.Discounttype == "percentage" ? billAmount * N(d.Discountrate) / 100
+                : d.Discounttype == "flat" ? N(d.Discountrate) : 0;
+            if (amount <= 0 || double.IsNaN(amount)) continue;
+            discountTotal += amount;
+            result.DiscountId ??= d.Discountid;
+            result.Discounts.Add(new { discountid = d.Discountid, discountname = d.Discountname, amount = ToFixed(amount, 2) });
+        }
+        if (customDiscountRow != null && customDiscount is double c && c > 0 && !double.IsNaN(c))
+        {
+            discountTotal += c;
+            result.CustomDiscount = c;
+            result.DiscountId = customDiscountRow.Discountid;
+            result.Discounts.Add(new { discountid = customDiscountRow.Discountid, discountname = "Custom", amount = ToFixed(c, 2) });
+        }
+        discountTotal = Math.Min(discountTotal, Math.Max(billAmount, 0));
+        result.Discount = ToFixed(discountTotal, 2);
+        local -= discountTotal;
 
         // Extra charges of this order type, each on the running total.
         if (extras.Count > 0 && local != 0)
@@ -171,10 +185,23 @@ public class BillCalculator
     // Totals of a bill for saved orders (CreateBill): order totals and type from the database.
     public async Task<BillCalcResult> CalculateForOrdersAsync(int branchId, IReadOnlyCollection<int> orderIds, int? discountId, double? customDiscount)
     {
-        var orders = await _context.Orders.AsNoTracking().Where(o => orderIds.Contains(o.Orderid))
-            .OrderBy(o => o.Orderid).Select(o => new { o.Totalprice, o.Ordertypeid }).ToListAsync();
-        return await CalculateAsync(branchId, orders.Select(o => (double)(o.Totalprice ?? 0m)), orders.FirstOrDefault()?.Ordertypeid,
-            discountId, customDiscount);
+        int? orderTypeId = await _context.Orders.AsNoTracking().Where(o => orderIds.Contains(o.Orderid))
+            .OrderBy(o => o.Orderid).Select(o => o.Ordertypeid).FirstOrDefaultAsync();
+        var lines = await LinesOfOrdersAsync(orderIds);
+        return await CalculateAsync(branchId, lines, orderTypeId, discountId, customDiscount);
+    }
+
+    // The live item lines of the orders (cancelled lines are filtered out globally) with their item's tax.
+    public async Task<List<BillLine>> LinesOfOrdersAsync(IReadOnlyCollection<int> orderIds)
+    {
+        var rows = await _context.Orderdetails.AsNoTracking().Where(d => orderIds.Contains(d.Orderid))
+            .OrderBy(d => d.Orderdetailid)
+            .Select(d => new
+            {
+                Amount = d.Sumofprice ?? d.Qty * d.Price,
+                Tax = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => new { i.Taxpercent, i.Taxinclusive }).FirstOrDefault()
+            }).ToListAsync();
+        return rows.Select(r => new BillLine((double)r.Amount, (double)(r.Tax?.Taxpercent ?? 0m), r.Tax?.Taxinclusive ?? true)).ToList();
     }
 
     private async Task<bool> IsExpressStallTypeAsync(int orderTypeId)

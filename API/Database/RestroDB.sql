@@ -130,6 +130,11 @@ BEGIN
     END IF;
 END $$;
 
+-- Item-wise tax: the tax % of the item (NULL or 0 = not taxed) and whether its price includes the tax.
+ALTER TABLE item ADD COLUMN IF NOT EXISTS taxpercent   numeric(5,2);
+ALTER TABLE item ADD COLUMN IF NOT EXISTS taxinclusive boolean NOT NULL DEFAULT true;
+
+
 CREATE TABLE IF NOT EXISTS choice (
     choiceid     serial,
     choicename   varchar(100),
@@ -435,6 +440,11 @@ ALTER TABLE billheader ADD COLUMN IF NOT EXISTS reopenreason varchar(250);
 ALTER TABLE billheader ADD COLUMN IF NOT EXISTS reopenedby   integer;
 ALTER TABLE billheader ADD COLUMN IF NOT EXISTS reopenedat   timestamp without time zone;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_billheader_branch_billnumber ON billheader (branchid, billnumber);
+
+-- Automatic discounts: every active discount whose range fits the bill is applied (Discount master: Active).
+ALTER TABLE discount ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+-- The amount typed for the "customize" discount, on top of the automatic ones.
+ALTER TABLE billheader ADD COLUMN IF NOT EXISTS customdiscount numeric(10,2);
 
 CREATE TABLE IF NOT EXISTS billdetail (
     billdetailid  serial,

@@ -92,6 +92,7 @@ public class HotelContext : DbContext
             entity.Property(e => e.Customerid).HasColumnName("customerid");
             entity.Property(e => e.Datetime).HasDefaultValueSql("CURRENT_TIMESTAMP").HasColumnType("timestamp without time zone").HasColumnName("datetime");
             entity.Property(e => e.Discount).HasPrecision(10, 2).HasDefaultValueSql("0").HasColumnName("discount");
+            entity.Property(e => e.Customdiscount).HasPrecision(10, 2).HasColumnName("customdiscount");
             entity.Property(e => e.Discountid).HasColumnName("discountid");
             entity.Property(e => e.Extraamount).HasPrecision(10, 2).HasDefaultValueSql("0").HasColumnName("extraamount");
             entity.Property(e => e.Gstin).HasMaxLength(15).HasColumnName("gstin");
@@ -218,6 +219,7 @@ public class HotelContext : DbContext
             entity.Property(e => e.Discountrate).HasColumnName("discountrate");
             entity.Property(e => e.Discountto).HasPrecision(18, 2).HasColumnName("discountto");
             entity.Property(e => e.Discounttype).HasMaxLength(200).HasColumnName("discounttype");
+            entity.Property(e => e.Active).HasColumnName("active");
             entity.Property(e => e.Branchid).HasColumnName("branchid");
             entity.Property(e => e.Outletid).HasColumnName("outletid");
         });
@@ -265,6 +267,8 @@ public class HotelContext : DbContext
             entity.Property(e => e.Qty).HasColumnName("qty");
             entity.Property(e => e.Active).HasDefaultValueSql("true").HasColumnName("active");
             entity.Property(e => e.Kitchenid).HasColumnName("kitchenid");
+            entity.Property(e => e.Taxpercent).HasColumnName("taxpercent");
+            entity.Property(e => e.Taxinclusive).HasColumnName("taxinclusive");
             entity.HasOne(d => d.Category).WithMany(p => p.Items).HasForeignKey(d => d.Categoryid).HasConstraintName("fk_category");
             entity.Property(e => e.Branchid).HasColumnName("branchid");
             entity.Property(e => e.Outletid).HasColumnName("outletid");

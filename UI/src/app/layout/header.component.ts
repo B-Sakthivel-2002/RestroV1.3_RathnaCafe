@@ -50,6 +50,24 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
                       <i [class]="list.icon"></i>
                     </a>
 
+                    @if (hasGroups(list.submenu)) {
+                      <!-- Grouped menu (e.g. Master): the groups, each opening its own submenu (hover, or tap on touch). -->
+                      <ul class="dropdown-menu dropdown-menu-end menu-nested">
+                        @for (g of groupsOf(list.submenu); track g.name) {
+                          <li class="menu-nest" [class.open]="openSubGroup === list.name + '/' + g.name"
+                              [class.has-active]="groupActive(g.items)">
+                            <span class="dropdown-item menu-nest-toggle" (click)="toggleSubGroup(list.name + '/' + g.name, $event)">
+                              {{ g.name }} <i class="pi pi-angle-right"></i>
+                            </span>
+                            <ul class="dropdown-menu menu-nest-sub">
+                              @for (sublist of g.items; track sublist.name) {
+                                <li><a class="dropdown-item" [routerLink]="[sublist.url]" routerLinkActive="active" (click)="openSubGroup = ''">{{ sublist.name }}</a></li>
+                              }
+                            </ul>
+                          </li>
+                        }
+                      </ul>
+                    } @else {
                     <ul class="dropdown-menu dropdown-menu-end" [class.menu-cols]="list.submenu.length > 10" [style.--menu-rows]="menuRows(list.submenu.length)">
                       @for(sublist of list.submenu; track sublist.name) {
                         @if(sublist.name == 'Logout') {
@@ -67,6 +85,7 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
                         }
                       }
                     </ul>
+                    }
                   </li>
                 } @else {
                   <li class="nav-item">
@@ -117,15 +136,29 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
               <i class="pi pi-angle-down rp-caret"></i>
             </button>
             @if (openGroup === list.name) {
-              <div class="rp-sub" [class.rp-flyout]="flyout" [class.rp-flyout-cols]="flyout && list.submenu.length > 10"
+              <div class="rp-sub" [class.rp-flyout]="flyout" [class.rp-flyout-cols]="flyout && list.submenu.length > 10 && !hasGroups(list.submenu)"
                    [style.top.px]="flyout ? flyTop : null">
                 @if (flyout) { <div class="rp-flyout-title">{{list.name}}</div> }
+                @if (hasGroups(list.submenu)) {
+                  @for (g of groupsOf(list.submenu); track g.name) {
+                    <button type="button" class="rp-sub-item rp-sub-group" [class.open]="openSubGroup === list.name + '/' + g.name"
+                            [class.has-active]="groupActive(g.items)" (click)="toggleSubGroup(list.name + '/' + g.name, $event)">
+                      {{ g.name }} <i class="pi pi-angle-down rp-caret"></i>
+                    </button>
+                    @if (openSubGroup === list.name + '/' + g.name) {
+                      @for (sub of g.items; track sub.name) {
+                        <a class="rp-sub-item rp-sub-nested" [routerLink]="[sub.url]" routerLinkActive="active">{{sub.name}}</a>
+                      }
+                    }
+                  }
+                } @else {
                 @for (sub of list.submenu; track sub.name) {
                   @if (sub.name == 'Logout') {
                     <button type="button" class="rp-sub-item" (click)="logout()"><i class="pi pi-sign-out"></i> Logout</button>
                   } @else {
                     <a class="rp-sub-item" [routerLink]="[sub.url]" routerLinkActive="active">{{sub.name}}</a>
                   }
+                }
                 }
               </div>
             }
@@ -172,6 +205,33 @@ export class HeaderComponent implements OnInit, OnDestroy {
   // Long submenus are shown in 3 columns: rows = items / 3 (11 items -> 4, 4, 3).
   menuRows(count: number): number {
     return Math.max(1, Math.ceil(count / 3));
+  }
+
+  // Open nested group (key "Master/Outlet"); one at a time.
+  openSubGroup = '';
+  toggleSubGroup(key: string, ev: Event) {
+    ev.preventDefault();
+    ev.stopPropagation(); // keep the parent dropdown open
+    this.openSubGroup = this.openSubGroup === key ? '' : key;
+  }
+  groupActive(items: any[]): boolean {
+    const url = this.router.url;
+    return (items || []).some((s: any) => s.url && (url === s.url || url.startsWith(s.url + '/')));
+  }
+
+  // Submenu items may carry a "group" (Appsettings menus): listed under that heading, in first-seen order.
+  hasGroups(items: any[]): boolean {
+    return (items || []).some((x: any) => x.group);
+  }
+  groupsOf(items: any[]): { name: string; items: any[] }[] {
+    const groups: { name: string; items: any[] }[] = [];
+    for (const item of items || []) {
+      const name = item.group || 'More';
+      let g = groups.find((x) => x.name === name);
+      if (!g) groups.push((g = { name, items: [] }));
+      g.items.push(item);
+    }
+    return groups;
   }
 
 

@@ -16,6 +16,9 @@ public class Discount : IBranchScoped
 
     public bool? Discountrangestatus { get; set; }
 
+    // Active discounts are applied to every bill automatically (when the bill is inside the range).
+    public bool Active { get; set; } = true;
+
     public int? Branchid { get; set; }
 
     public int? Outletid { get; set; }

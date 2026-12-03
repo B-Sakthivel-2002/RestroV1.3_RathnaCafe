@@ -31,67 +31,35 @@ export class StorageService {
     return true;
   }
 
-  setOrderDetail(orderObject:any,flag:boolean):Observable<any>{
+  // Unsent orders saved on this device ("Save order" on the order screen), one per table / order type / party.
+  private sameSlot(x: any, o: any): boolean {
+    return (x.typeId ?? 0) == (o.typeId ?? 0)
+      && (x.tableId ?? 0) == (o.tableId ?? 0)
+      && (x.floorId ?? 0) == (o.floorId ?? 0)
+      && (x.partyId ?? 0) == (o.partyId ?? 0)
+      && (x.guest ?? null) == (o.guest ?? null);
+  }
 
-    let ordersArray: any[] = [];
-    // Check if there's already an array in localStorage
-    const stored = localStorage.getItem('orderHistroy');
-    if (stored) {
-      ordersArray = JSON.parse(stored);
+  private readOrders(): any[] {
+    try {
+      const stored = JSON.parse(localStorage.getItem('orderHistroy') || '[]');
+      return Array.isArray(stored) ? stored : [];
+    } catch {
+      return [];
     }
+  }
 
-    let orderIndex = ordersArray.findIndex((x: any) => {
-      return (
-        x.typeId === orderObject.typeId &&
-        x.tableId === orderObject.tableId &&
-        x.floorId === orderObject.floorId
-      );
-    });
-
-     if(orderIndex !=-1){
-        if(flag){
-          ordersArray[orderIndex] = orderObject;
-        }else{
-          //ordersArray[orderIndex] = orderObject;
-          ordersArray.splice(orderIndex,1);
-        }
-     }else{
-        ordersArray.push(orderObject);
-     }
-    // Add new object
-
-    localStorage.setItem('orderHistroy',JSON.stringify(ordersArray));
-    
+  // flag true: save (replace) the order of that slot; false: remove it.
+  setOrderDetail(orderObject: any, flag: boolean): Observable<any> {
+    const ordersArray = this.readOrders().filter((x: any) => !this.sameSlot(x, orderObject));
+    if (flag) ordersArray.push({ ...orderObject, savedAt: new Date().toISOString() });
+    localStorage.setItem('orderHistroy', JSON.stringify(ordersArray));
     return of(true);
-    //return true;
   }
 
-  
- 
-
-  getOrderDetail(orderObject: any) : Observable<any> {
-
-     let ordersArray: any[] = [];
-     const stored = localStorage.getItem('orderHistroy');
-     if (stored) {
-      ordersArray = JSON.parse(stored);
-     }
-
-     let orderIndex = ordersArray.findIndex((x:any)=>{
-      return(
-          x.typeId === orderObject.typeId &&
-          x.tableId === orderObject.tableId &&
-          x.floorId === orderObject.floorId
-      )
-     })
-
-      const result = orderIndex !== -1 ? ordersArray[orderIndex] : [];
-      return of(result); // ✅ Return as observable
-     //return ( orderIndex !=-1 ?   ordersArray[orderIndex] :[]);
-    
+  // The saved order of that slot, or null.
+  getOrderDetail(orderObject: any): Observable<any> {
+    return of(this.readOrders().find((x: any) => this.sameSlot(x, orderObject)) ?? null);
   }
-
-   
-
 }
 

@@ -96,13 +96,15 @@ export interface IShortBillForReport {
                     value=""
                     class="form-control"
                     [formControl]="inputSearchMenu"
-                    placeholder="Search menu..."
+                    (keydown.enter)="addByCode()"
+                    placeholder="Search by name or code..."
                   />
                 </div>
                 <div class="mn-ls-vw">
                   <!-- {{subMenuList | json}}  -->
                   @for (sb of subMenuList; track sb.itemid) {
                     <div class="ls-vw" (click)="addOrderList(sb)">
+                      @if (sb.code) { <span class="ls-vw-code">{{ sb.code }}</span> }
                       <h4>{{ sb.name }}</h4>
                       <span class="ls-vw-ft"
                         ><span class="ls-vw-price"><i class="icon pi pi-indian-rupee"></i>{{ sb.price }}</span>
@@ -122,9 +124,8 @@ export interface IShortBillForReport {
               <div class="order-list grey-bg">
                 <div class="ls">
                   <p class="text-left spl-bg">
-                    Type :
                     @for (ot of orderTypeList; track ot.ordertypeid) {
-                      <span *ngIf="ot.ordertypeid == typeId">{{
+                      <span *ngIf="ot.ordertypeid == typeId" style="font-weight: 700">{{
                         ot.ordertypename
                       }}</span>
                     }
@@ -183,6 +184,16 @@ export interface IShortBillForReport {
                   <button type="button" class="btn btn-sm" [class.btn-primary]="partySeatId === null" [class.btn-outline-primary]="partySeatId !== null" (click)="partySeatId = null">All</button>
                   @for (s of party.seats || []; track s.seatid) {
                     <button type="button" class="btn btn-sm" [class.btn-primary]="partySeatId === s.seatid" [class.btn-outline-primary]="partySeatId !== s.seatid" (click)="partySeatId = s.seatid">{{ s.seatname }}</button>
+                  }
+                  @if (party.status === 'open') {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="openAddSeats(addSeatsTemplate)" title="More guests joined: add seats to this party">
+                      <i class="pi pi-plus"></i> Seats
+                    </button>
+                  }
+                  @if (canClearParty) {
+                    <button type="button" class="btn btn-sm btn-outline-danger ms-auto" [disabled]="clearingParty" (click)="clearParty()" title="Created by mistake? Frees the seats. Only until the first KOT.">
+                      <i class="pi pi-times-circle"></i> Clear party
+                    </button>
                   }
                 </div>
               }
@@ -275,6 +286,8 @@ export interface IShortBillForReport {
                       <textarea
                         [(ngModel)]="inputComment"
                         class="form-control"
+                        rows="2"
+                        placeholder="e.g. less spicy, no onion"
                         name="comment"
                       ></textarea>
                     </div>
@@ -283,50 +296,30 @@ export interface IShortBillForReport {
               </div>
 
               <div class="child" [class.show]="miniTabOption['discount']">
-                <div class="row">
-                  <div class="col-6">
-                    <div class="form-group">
-                      <h4 class="sb-tt">Select discount</h4>
-                      <select
-                        class="form-select"
-                        [(ngModel)]="selectDiscount.id"
-                        (ngModelChange)="onPanelDiscountChange($event)"
-                      >
-                        <option [value]="-1" selected>No discount</option>
-                        @for (
-                          sd of discountList;
-                          track sd.discountid;
-                          let idx = $index
-                        ) {
-                          <option [value]="idx">
-                            {{ discountLabel(sd) }}
-                          </option>
-                        }
-                      </select>
+                <!-- Discounts are automatic (every active discount whose range fits the bill);
+                     "customize" in the Discount master lets the cashier add a typed amount on top. -->
+                <h4 class="sb-tt">Applied automatically</h4>
+                @if (appliedDiscounts.length) {
+                  <ul class="auto-disc">
+                    @for (d of appliedDiscounts; track $index) {
+                      <li><span><i class="pi pi-tag"></i> {{ d.discountname }}</span><b>- {{ d.amount | number:'1.2-2' }}</b></li>
+                    }
+                  </ul>
+                } @else {
+                  <p class="text-muted small mb-2">No discount applies to this bill.</p>
+                }
+                @if (customDiscountIndex >= 0) {
+                  <div class="form-group mt-2">
+                    <h4 class="sb-tt">Extra discount amount (₹)</h4>
+                    <div class="d-flex gap-2">
+                      <input type="number" min="0" step="any" class="form-control" id="customDiscount"
+                             [(ngModel)]="selectDiscount.value" (keyup.enter)="applyCustomDiscount()" placeholder="0" />
+                      <button type="button" class="btn btn-primary btn-sm" (click)="applyCustomDiscount()">Apply</button>
+                      @if (postBill.discountFlag) {
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="clearCustomDiscount()">Remove</button>
+                      }
                     </div>
                   </div>
-                  @if (selectDiscount.flag) {
-                    <div class="col-6">
-                      <div class="form-group">
-                        <h4 class="sb-tt">Discount amount (₹)</h4>
-                        <div class="d-flex gap-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            class="form-control"
-                            id="customDiscount"
-                            [(ngModel)]="selectDiscount.value"
-                            (keyup.enter)="applyCustomDiscount()"
-                          />
-                          <button type="button" class="btn btn-primary btn-sm" (click)="applyCustomDiscount()">Apply</button>
-                        </div>
-                      </div>
-                    </div>
-                  }
-                </div>
-                @if (discountNote) {
-                  <small class="text-danger d-block mt-1">{{ discountNote }}</small>
                 }
               </div>
             </div>
@@ -630,6 +623,40 @@ export interface IShortBillForReport {
       </div>
     </div>
 
+    <ng-template #addSeatsTemplate>
+      <div class="modal-header">
+        <h4 class="modal-title pull-left">Add seats to {{ party?.partycode }}</h4>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="addSeatsModalRef?.hide()"></button>
+      </div>
+      <div class="modal-body add-seats">
+        <p class="text-muted small mb-2">Tap the free seats the new guests sit on. The party's own tables are listed first.</p>
+        @for (t of addSeatTables; track t.tableid) {
+          <div class="as-table">
+            <div class="as-tname">
+              {{ t.tablename }}
+              @if (t.own) { <span class="badge bg-primary-subtle text-primary ms-1">{{ party?.partycode }}</span> }
+              <button type="button" class="btn btn-link btn-sm p-0 ms-auto" [disabled]="addSeatsBusy" (click)="addExtraChair(t)" title="All chairs taken? Add an extra chair to this table">+ Extra chair</button>
+            </div>
+            <div class="as-seats">
+              @for (s of t.free; track s.seatid) {
+                <button type="button" class="btn btn-sm" [class.btn-primary]="addSeatIds.has(s.seatid)" [class.btn-outline-primary]="!addSeatIds.has(s.seatid)" (click)="toggleAddSeat(s.seatid)">{{ s.seatname }}</button>
+              } @empty {
+                <span class="text-muted small">No free seats</span>
+              }
+            </div>
+          </div>
+        } @empty {
+          <p class="text-muted">{{ addSeatsLoading ? 'Loading seats...' : 'No tables found.' }}</p>
+        }
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" (click)="addSeatsModalRef?.hide()">Cancel</button>
+        <button type="button" class="btn btn-primary" [disabled]="!addSeatIds.size || addSeatsBusy" (click)="saveAddSeats()">
+          Add {{ addSeatIds.size || '' }} seat{{ addSeatIds.size === 1 ? '' : 's' }}
+        </button>
+      </div>
+    </ng-template>
+
     <ng-template #discountTemplate>
       <div class="modal-header">
         <h4 class="modal-title pull-left">Discount</h4>
@@ -865,7 +892,16 @@ export interface IShortBillForReport {
     .pay-comp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; flex: 1 1 100%; min-width: 0; }
     .pay-comp > input:only-child { grid-column: 1 / -1; }
     /* Same band as the tool row above (.mini-tab): same left edge, background and divider. */
+    .auto-disc { list-style: none; margin: 0 0 4px; padding: 0; }
+    .auto-disc li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--rp-border); font-size: var(--rp-fs-sm); }
+    .auto-disc li:last-child { border-bottom: 0; }
+    .auto-disc li b { color: var(--rp-success, #16a34a); }
     .party-seats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; background: var(--rp-surface); border-bottom: 1px solid var(--rp-border); }
+    .add-seats .as-table { padding: 8px 0; border-bottom: 1px dashed var(--rp-border); }
+    .add-seats .as-table:last-child { border-bottom: 0; }
+    .add-seats .as-tname { display: flex; align-items: center; gap: 4px; font-weight: 600; margin-bottom: 6px; }
+    .add-seats .as-seats { display: flex; flex-wrap: wrap; gap: 6px; }
+    .add-seats .as-seats .btn { min-width: 48px; font-weight: 600; }
     .party-seats .btn { min-width: 44px; padding: 3px 10px; font-size: var(--rp-fs-sm); font-weight: 600; }
     .party-code { color: var(--rp-on-primary); background: var(--rp-primary); font-weight: 700; font-size: var(--rp-fs-sm); border-radius: var(--rp-radius); padding: 4px 10px; line-height: 1.2; }
     .party-lbl { font-size: var(--rp-fs-xs); color: var(--rp-text-muted); margin: 0 2px 0 4px; }
@@ -953,6 +989,115 @@ export class OrderComponent implements OnInit {
         this.changeDetectRef.detectChanges();
       },
       error: () => this.router.navigate(['/dinein']),
+    });
+  }
+
+  // ---- Add seats: more guests of the same party sit down after it was created ----
+  addSeatsModalRef?: BsModalRef;
+  addSeatTables: any[] = [];
+  addSeatIds = new Set<number>();
+  addSeatsLoading = false;
+  addSeatsBusy = false;
+
+  openAddSeats(template: TemplateRef<void>): void {
+    this.addSeatIds = new Set();
+    this.addSeatTables = [];
+    this.addSeatsModalRef = this.modalService.show(template, { class: 'modal-lg' });
+    this.loadAddSeatTables();
+  }
+
+  private loadAddSeatTables(): void {
+    this.addSeatsLoading = true;
+    this.dinein.board(true).subscribe({
+      next: (r: any) => {
+        this.addSeatsLoading = false;
+        const own: number[] = this.party?.tableids || [];
+        this.addSeatTables = (r?.data?.tables || [])
+          .map((t: any) => ({ ...t, own: own.includes(t.tableid), free: (t.seats || []).filter((s: any) => !s.partyid) }))
+          .filter((t: any) => t.own || t.free.length)
+          .sort((a: any, b: any) => Number(b.own) - Number(a.own));
+        // Seats taken meanwhile drop out of the selection.
+        const free = new Set(this.addSeatTables.flatMap((t: any) => t.free.map((s: any) => s.seatid)));
+        this.addSeatIds.forEach((id) => { if (!free.has(id)) this.addSeatIds.delete(id); });
+        this.changeDetectRef.detectChanges();
+      },
+      error: (e: any) => {
+        this.addSeatsLoading = false;
+        this.alertService.showAlert('Error', e?.error?.message || 'Could not load the seats');
+      },
+    });
+  }
+
+  toggleAddSeat(id: number): void {
+    this.addSeatIds.has(id) ? this.addSeatIds.delete(id) : this.addSeatIds.add(id);
+  }
+
+  // Extra chair beyond the table's capacity: created free, then picked for this party.
+  addExtraChair(t: any): void {
+    this.addSeatsBusy = true;
+    this.dinein.addTempSeat(t.tableid).subscribe({
+      next: (r: any) => {
+        this.addSeatsBusy = false;
+        if (r?.data?.seatid) this.addSeatIds.add(r.data.seatid);
+        this.loadAddSeatTables();
+      },
+      error: (e: any) => {
+        this.addSeatsBusy = false;
+        this.alertService.showAlert('Error', e?.error?.message || 'Could not add an extra chair');
+      },
+    });
+  }
+
+  saveAddSeats(): void {
+    if (!this.addSeatIds.size || this.addSeatsBusy) return;
+    this.addSeatsBusy = true;
+    this.dinein.addSeats(this.partyId, Array.from(this.addSeatIds)).subscribe({
+      next: (r: any) => {
+        this.addSeatsBusy = false;
+        if (r?.status && r.status !== 'Success') {
+          this.alertService.showAlert('Error', r.message || 'The seats could not be added');
+          this.loadAddSeatTables();
+          return;
+        }
+        this.addSeatsModalRef?.hide();
+        this.loadParty(); // new seats appear under "Serve to", people count goes up
+        this.alertService.showAlert('Success', r?.message || 'Seats added');
+      },
+      error: (e: any) => {
+        this.addSeatsBusy = false;
+        this.alertService.showAlert('Error', e?.error?.message || 'The seats could not be added');
+        this.loadAddSeatTables();
+      },
+    });
+  }
+
+  // Clear party: a party created by mistake can be removed until its first KOT is sent.
+  clearingParty = false;
+  get canClearParty(): boolean {
+    return !!this.party && this.party.status === 'open' && !this.party.orders
+      && !(this.postBill.orders || []).some((o: any) => o.orderid);
+  }
+
+  clearParty(): void {
+    const code = this.party?.partycode;
+    this.alertService.showAlert('Clear party', `Clear ${code}? Its seats are freed and any items not sent yet are discarded.`, () => {
+      this.clearingParty = true;
+      this.dinein.closeParty(this.partyId).subscribe({
+        next: (r: any) => {
+          this.clearingParty = false;
+          if (r?.status && r.status !== 'Success') {
+            this.alertService.showAlert('Error', r.message || 'The party could not be cleared');
+            return;
+          }
+          this.orderLocalStorage.setOrderDetail(this.localOrderSlot(), false);
+          this.postBill.orders = [];
+          this.router.navigate(['/dinein']);
+        },
+        error: (e: any) => {
+          this.clearingParty = false;
+          this.alertService.showAlert('Error', e?.error?.message || 'The party could not be cleared');
+        },
+      });
     });
   }
 
@@ -1318,50 +1463,55 @@ width: 150px;
     this.getExtraChargesList();
   }
 
-  getLocalOrderStorage() {
-    let inputParam = {
+  // Where the unsent order of this screen is kept on this device (table / order type / party / guest).
+  private localOrderSlot() {
+    // Seat / party flow: the party alone is the key. Its tableId changes once the party loads
+    // (route value first, then the party's first table), so it cannot be part of the key.
+    if (this.partyId) return { tableId: 0, floorId: 0, typeId: 1, partyId: this.partyId, guest: null };
+    return {
       tableId: this.tableId,
       floorId: this.floorId,
       typeId: this.typeId,
+      partyId: this.partyId || 0,
+      guest: this.splitMode && !this.partyId ? this.selectedGuest : null,
     };
-    console.log('getLocalStorage');
-    this.orderLocalStorage.getOrderDetail(inputParam).subscribe({
-      //  next:((res:any)=>{
-      //   this.orderTypeList = res.data;
-      //   console.log(res,'res');
-      // }),
-      // error:((err:any)=>{
-      // }),
+  }
 
-      next: (res: any) => {
-        console.log(res, '-----get--local--stoorage');
-        // if(res.length !=0 && res.orderDetail.length !=0){
-        //   this.postBill.orders.push(res.orderDetail);
-        //   this.calculatetotalprice();
-        //   this.isSettle = false;
-        //   this.isKOT = true;
-        //  // this.calculatetotalprice();
-        // }
-        console.log(res, 'getLocalStorage');
-      },
-      error: (err: any) => {},
+  // Puts back the order saved on this device (Save order button) when nothing is being typed in.
+  // Runs after the table's sent orders are loaded, so the saved order shows under "New Order".
+  getLocalOrderStorage() {
+    if (this.hasUnsentOrder()) return;
+    this.orderLocalStorage.getOrderDetail(this.localOrderSlot()).subscribe((saved: any) => {
+      const order = saved?.orderDetail;
+      if (!order?.orderdetail?.length || this.hasUnsentOrder()) return;
+      this.postBill.orders.push({
+        ...order,
+        orderid: 0,
+        tableid: this.tableId,
+        ordertypeid: this.typeId,
+        partyid: this.partyId || null,
+        flag: false,
+        orderdetail: order.orderdetail.map((d: any) => ({ ...d })),
+      });
+      if (order.comments && !this.inputComment) this.inputComment = order.comments;
+      this.calculatetotalprice();
+      this.isSettle = false;
+      this.isKOT = true;
+      this.changeDetectRef.detectChanges();
     });
   }
 
+  // Save order: keeps the unsent items on this device until the KOT is sent.
   setLocalOrderStorage() {
-    let orderDetail = this.postBill.orders[this.postBill.orders.length - 1];
-    if (orderDetail.orderid) return;
-    let inputParam = {
-      tableId: this.tableId,
-      floorId: this.floorId,
-      typeId: this.typeId,
-      orderDetail: orderDetail,
-    };
-    this.orderLocalStorage.setOrderDetail(inputParam, true).subscribe({
-      next: (res: any) => {
-        console.log(res, 'setLocalStorage');
-      },
-      error: (err: any) => {},
+    const orderDetail = (this.postBill.orders || []).find((o: any) => !o.orderid);
+    if (!orderDetail?.orderdetail?.length) {
+      this.orderLocalStorage.setOrderDetail(this.localOrderSlot(), false);
+      this.alertService.showAlert('Alert !', 'Add items to save the order.');
+      return;
+    }
+    const toSave = { ...orderDetail, comments: this.inputComment || orderDetail.comments || null };
+    this.orderLocalStorage.setOrderDetail({ ...this.localOrderSlot(), orderDetail: toSave }, true).subscribe(() => {
+      this.alertService.showAlert('Saved', 'Order saved on this device. Send the KOT when ready.');
     });
   }
 
@@ -1508,7 +1658,6 @@ width: 150px;
         this.applyMenuFilter();
       }
       this.getOrderByTable(this.tableId, this.typeId);
-      this.getLocalOrderStorage();
     });
   }
 
@@ -1604,7 +1753,7 @@ width: 150px;
     this.query.getDiscounts().subscribe({
       next: (res: any) => {
         this.discountList = res.data ? res.data : [];
-        console.log(res, 'get-discount-list');
+        this.calculatetotalprice(); // automatic discounts in the estimate
       },
       error: (err: any) => {},
     });
@@ -1654,16 +1803,12 @@ width: 150px;
     }
   }
 
-  // % panel: choosing a discount applies it straight away; "customize" waits for the amount (Apply).
-  onPanelDiscountChange(value: any): void {
-    const idx = Number(value);
-    const discount = this.discountList[idx];
-    this.selectDiscount.flag = discount?.discountname == 'customize';
-    if (!discount) {
-      this.onDiscountSelect(-1);
-    } else if (!this.selectDiscount.flag) {
-      this.onDiscountSelect(idx);
-    }
+  // Discounts shown in the % panel: { discountname, amount } (server totals, or the estimate while items are unsent).
+  appliedDiscounts: any[] = [];
+
+  // The "customize" discount of the master (the typed extra amount); -1 = none.
+  get customDiscountIndex(): number {
+    return (this.discountList || []).findIndex((d: any) => d.discountname == 'customize');
   }
 
   applyCustomDiscount(): void {
@@ -1672,7 +1817,13 @@ width: 150px;
       this.alertService.showAlert('Discount', 'Enter the discount amount');
       return;
     }
-    this.onDiscountSelect(this.selectDiscount.id);
+    this.selectDiscount.flag = true;
+    this.onDiscountSelect(this.customDiscountIndex);
+  }
+
+  clearCustomDiscount(): void {
+    this.selectDiscount.flag = false;
+    this.onDiscountSelect(-1);
   }
 
   discountLabel(d: any): string {
@@ -1682,12 +1833,6 @@ width: 150px;
     return `${d.discountname} - ${value}${range}`;
   }
 
-  // A chosen discount whose bill-amount range does not include this bill gives nothing: say why.
-  get discountNote(): string {
-    const d = this.postBill.discountFlag ? this.discountList[this.postBill.discountIndex] : null;
-    if (!d || d.discountname == 'customize' || !d.discountrangestatus || Number(this.postBill.discount) > 0) return '';
-    return `"${d.discountname}" applies only to bills from ₹${Number(d.discountfrom)} to ₹${Number(d.discountto)}.`;
-  }
 
   onDiscountSelect(inputId: any): void {
     //const selectedValue = event.target.value;
@@ -1818,11 +1963,7 @@ width: 150px;
   setNewOrder() {
     this.selectedwaiterid = localStorage.getItem('userid');
     let orderDetail = this.postBill.orders[this.postBill.orders.length - 1];
-    let inputParamStorage = {
-      tableId: this.tableId,
-      floorId: this.floorId,
-      typeId: this.typeId,
-    };
+    const inputParamStorage = this.localOrderSlot();
 
     if (orderDetail.orderid) return;
 
@@ -1927,7 +2068,8 @@ width: 150px;
       billamount: this.postBill.billAmount,
       tax: this.postBill.tax,
       extraamount: this.postBill.extraAmount,
-      discount: this.postBill.discount,
+      // Only the typed "customize" amount: the API applies the automatic discounts itself.
+      discount: this.postBill.discountFlag ? Number(this.selectDiscount.value) || 0 : 0,
       discountid: this.postBill.discountid,
       orderids: [],
       taxid: [],
@@ -2101,7 +2243,7 @@ width: 150px;
   }
 
   async getOrderByTable(id: any, typeId: Number) {
-    if ((!id && !this.partyId) || !typeId) return; // ✅ guard
+    if ((!id && !this.partyId) || !typeId) { this.getLocalOrderStorage(); return; } // ✅ guard
     this.stateService.setLoadingState(true);
     this.postBill.orders = [];
 
@@ -2153,9 +2295,11 @@ width: 150px;
 
         this.stateService.setLoadingState(false);
         console.log(res, 'getOrderBy Table ');
+        this.getLocalOrderStorage();
       },
       error: (err: any) => {
         this.stateService.setLoadingState(false);
+        this.getLocalOrderStorage();
       },
     });
   }
@@ -2318,67 +2462,69 @@ width: 150px;
     return (this.postBill.orders || []).some((o: any) => !o.orderid);
   }
 
-  // Same steps as the API's BillCalculator.Compute; config.json "taxInclusive" must match the API's
-  // BillingSettings:TaxInclusive.
-  private previewTotals() {
-    const inclusive = AppSettings.taxInclusive;
-    let localtotalprice = (this.postBill.orders || []).reduce(
-      (sum: number, order: any) => sum + (Number(order.totalprice) || 0),
-      0,
-    );
-    this.postBill.subTotalAmount = parseFloat(localtotalprice.toFixed(2));
-    this.postBill.tax = 0;
-    this.postBill.extraAmount = 0;
+  // Item-wise tax of every menu item (item master: tax % + inclusive / exclusive), by item id.
+  private itemTax(itemid: any): { rate: number; inclusive: boolean } {
+    if (!this.itemTaxMap || this.itemTaxMapSource !== this.allFoodMenuList) {
+      this.itemTaxMapSource = this.allFoodMenuList;
+      this.itemTaxMap = new Map();
+      for (const c of this.allFoodMenuList || []) {
+        for (const i of c.orderdetail || []) {
+          this.itemTaxMap.set(Number(i.itemid), { rate: Number(i.taxpercent) || 0, inclusive: i.taxinclusive !== false });
+        }
+      }
+    }
+    return this.itemTaxMap.get(Number(itemid)) ?? { rate: 0, inclusive: true };
+  }
+  private itemTaxMap?: Map<number, { rate: number; inclusive: boolean }>;
+  private itemTaxMapSource: any;
 
+  // Same steps as the API's BillCalculator.Compute: item-wise tax -> discount -> extra charges.
+  private previewTotals() {
     // Same as the API: no tax on Express Stall orders when BillingSettings:ExpressStallNoTax is on.
     const noTax = this.expressStallNoTax && this.isExpressStall;
-    if (this.taxList.length && localtotalprice && !noTax) {
-      let localTaxAmount = 0;
-      this.taxList.forEach((x: any) => {
-        const inRange = x.taxrangestatus
-          ? x.taxfrom <= localtotalprice && x.taxto >= localtotalprice
-          : true;
-        if (!inRange) return;
-        let taxAmount = 0;
-        if (x.taxtype === 'percentage') {
-          taxAmount = inclusive
-            ? localtotalprice - localtotalprice / (1 + x.taxrate / 100)
-            : (localtotalprice * x.taxrate) / 100;
-        } else if (x.taxtype === 'flat') {
-          taxAmount = x.taxrate;
+    let net = 0;
+    let taxTotal = 0;
+    for (const order of this.postBill.orders || []) {
+      for (const line of order.orderdetail || []) {
+        const amount = Number(line.sumofprice ?? Number(line.qty) * Number(line.price)) || 0;
+        const { rate, inclusive } = noTax ? { rate: 0, inclusive: true } : this.itemTax(line.itemid);
+        if (rate > 0 && amount) {
+          const t = inclusive ? amount - amount / (1 + rate / 100) : (amount * rate) / 100;
+          net += inclusive ? amount - t : amount;
+          taxTotal += t;
+        } else {
+          net += amount;
         }
-        if (taxAmount) {
-          if (!inclusive) localtotalprice += Number(taxAmount) || 0;
-          localTaxAmount += Number(taxAmount) || 0;
-        }
-      });
-      this.postBill.tax = parseFloat(localTaxAmount.toFixed(2));
-      if (inclusive) {
-        this.postBill.subTotalAmount = parseFloat((localtotalprice - localTaxAmount).toFixed(2));
       }
     }
+    let localtotalprice = net + taxTotal;
+    this.postBill.subTotalAmount = parseFloat(net.toFixed(2));
+    this.postBill.tax = parseFloat(taxTotal.toFixed(2));
+    this.postBill.extraAmount = 0;
 
-    const discountObject = this.postBill.discountFlag ? this.discountList[this.postBill.discountIndex] : null;
-    if (discountObject) {
-      let discountAmount = 0;
-      if (discountObject.discountname == 'customize') {
-        discountAmount = Number(this.selectDiscount.value) || 0;
-      } else {
-        const inRange = discountObject.discountrangestatus
-          ? discountObject.discountfrom <= localtotalprice && discountObject.discountto >= localtotalprice
-          : true;
-        if (inRange) {
-          if (discountObject.discounttype == 'percentage') {
-            discountAmount = (localtotalprice * discountObject.discountrate) / 100;
-          } else if (discountObject.discounttype == 'flat') {
-            discountAmount = discountObject.discountrate;
-          }
-        }
-      }
-      localtotalprice -= Number(discountAmount) || 0;
-      this.postBill.discount = parseFloat(Number(discountAmount).toFixed(2));
-      this.postBill.discountList = discountObject;
+    // Discounts, as the API: every active one (not "customize") in range, each on the bill amount after tax,
+    // plus the typed "customize" amount; never more than the bill amount.
+    const billAmount = localtotalprice;
+    let discountTotal = 0;
+    const applied: any[] = [];
+    for (const d of this.discountList || []) {
+      if (d.active === false || d.discountname == 'customize') continue;
+      const inRange = d.discountrangestatus ? d.discountfrom <= billAmount && d.discountto >= billAmount : true;
+      if (!inRange || billAmount <= 0) continue;
+      const amount = d.discounttype == 'percentage' ? (billAmount * d.discountrate) / 100 : d.discounttype == 'flat' ? Number(d.discountrate) : 0;
+      if (!(amount > 0)) continue;
+      discountTotal += amount;
+      applied.push({ discountid: d.discountid, discountname: d.discountname, amount: parseFloat(amount.toFixed(2)) });
     }
+    const custom = this.postBill.discountFlag ? Number(this.selectDiscount.value) || 0 : 0;
+    if (custom > 0) {
+      discountTotal += custom;
+      applied.push({ discountname: 'Custom', amount: custom });
+    }
+    discountTotal = Math.min(discountTotal, Math.max(billAmount, 0));
+    localtotalprice -= discountTotal;
+    this.postBill.discount = parseFloat(discountTotal.toFixed(2));
+    this.appliedDiscounts = applied;
 
     if (this.extraList.length && localtotalprice) {
       let localextraAmount = 0;
@@ -2430,10 +2576,8 @@ width: 150px;
     this.postBill.subTotalAmount = data.subtotal;
     this.postBill.tax = data.tax;
     this.postBill.extraAmount = data.extraamount;
-    if (this.postBill.discountFlag) {
-      this.postBill.discount = data.discount;
-      this.postBill.discountList = this.discountList[this.postBill.discountIndex];
-    }
+    this.postBill.discount = data.discount ?? 0;
+    this.appliedDiscounts = data.discounts || [];
     this.postBill.taxList = this.taxList;
     this.postBill.totalAmount = data.total;
     this.postBill.billAmount = data.total;
@@ -2459,25 +2603,29 @@ width: 150px;
     //this.foodMenuList
   }
 
+  // Search by item name or item code (any case). An exact code match is listed first.
   getSubMenuListBySearch(searchText: any) {
-    console.log(searchText, 'searchText');
-    let inputSearchText = searchText.toLowerCase();
-    console.log(inputSearchText);
-    let searchMenuList = this.foodMenuSearchList.filter((y: any) => {
-      if (
-        y.name.toLowerCase().includes(inputSearchText) ||
-        y.code?.includes(inputSearchText)
-      ) {
-        return y;
-      }
-    });
+    const text = String(searchText ?? '').trim().toLowerCase();
+    if (!text) {
+      // Search cleared: back to the category that was open.
+      const open = this.foodMenuList.find((x: any) => x.flag) ?? this.foodMenuList[0];
+      this.subMenuList = open ? open.orderdetail : [];
+      return;
+    }
+    const codeOf = (y: any) => String(y.code ?? '').trim().toLowerCase();
+    this.subMenuList = this.foodMenuSearchList
+      .filter((y: any) => (y.name || '').toLowerCase().includes(text) || codeOf(y).includes(text))
+      .sort((a: any, b: any) => Number(codeOf(b) === text) - Number(codeOf(a) === text));
+  }
 
-    this.subMenuList = searchMenuList;
-    // if(searchMenuList.length !=0){
-
-    // }
-    console.log(searchMenuList, inputSearchText);
-    console.log(searchMenuList, 'allF');
+  // Enter in the search box: adds the item whose code is exactly what was typed, then clears the box.
+  addByCode() {
+    const text = String(this.inputSearchMenu.value ?? '').trim().toLowerCase();
+    if (!text) return;
+    const item = this.foodMenuSearchList.find((y: any) => String(y.code ?? '').trim().toLowerCase() === text);
+    if (!item) return;
+    this.addOrderList(item);
+    this.inputSearchMenu.setValue('');
   }
 
   // ---- Take-away / delivery payment, entered on the panel (no popup) ----

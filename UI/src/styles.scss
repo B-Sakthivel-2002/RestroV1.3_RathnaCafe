@@ -343,6 +343,45 @@ h1, h2, h3, h4, h5, h6{ color: inherit; font-family: var(--rp-font-heading); }
   letter-spacing: 0;
   color: var(--rp-text-muted);
 }
+/* Grouped submenu (Master): group list; each group opens its own submenu beside it.
+   The parent is right-aligned (dropdown-menu-end), so the submenu opens to the LEFT. */
+.custom-navbar-bg .dropdown-menu.menu-nested{ min-width: 210px; padding: 6px; }
+.custom-navbar-bg .menu-nest{ position: relative; }
+.custom-navbar-bg .menu-nest-toggle{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  border-radius: 6px;
+  font-weight: 500;
+  .pi{ font-size: 11px; opacity: .6; transition: transform .15s ease; }
+}
+.custom-navbar-bg .menu-nest.has-active > .menu-nest-toggle{ color: var(--rp-primary); font-weight: 600; }
+.custom-navbar-bg .menu-nest:hover > .menu-nest-toggle,
+.custom-navbar-bg .menu-nest.open > .menu-nest-toggle{ background: var(--rp-primary-soft, rgba(64, 84, 232, .08)); color: var(--rp-primary); }
+.custom-navbar-bg .menu-nest-sub{
+  display: none;
+  position: absolute;
+  top: -6px;
+  right: calc(100% + 4px);
+  left: auto;
+  min-width: 210px;
+  margin: 0;
+  padding: 6px;
+  .dropdown-item{ white-space: nowrap; border-radius: 6px; }
+}
+// hover bridge so the pointer can cross the 4px gap
+.custom-navbar-bg .menu-nest-sub::after{ content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 6px; }
+@media (hover: hover) and (min-width: 1200px){
+  .custom-navbar-bg .menu-nest:hover > .menu-nest-sub{ display: block; }
+}
+.custom-navbar-bg .menu-nest.open > .menu-nest-sub{ display: block; }
+// narrow screens (collapsed navbar): the group's items open underneath, indented
+@media (max-width: 1199.98px){
+  .custom-navbar-bg .menu-nest-sub{ position: static; box-shadow: none; border: 0; padding: 0 0 4px 14px; min-width: 0; }
+  .custom-navbar-bg .menu-nest.open > .menu-nest-toggle .pi{ transform: rotate(90deg); }
+}
 /* long submenus (Master, Report): 3 balanced columns filled top-to-bottom; the panel is as wide as
    its columns so no item runs past the edge (--menu-rows is set by the header: items / 3) */
 @media (min-width: 1200px){
@@ -1440,9 +1479,11 @@ h1, h2, h3, h4, h5, h6{ color: inherit; font-family: var(--rp-font-heading); }
 
   .child{
     display: none;
-    padding: 15px;
-    min-height: 150px;
+    padding: 12px 15px;
     &.show{ display: block; }
+    // no empty band under the last field (e.g. KOT Comments)
+    > .row:last-child .form-group,
+    > .row:last-child [class*='col'] > .form-group:last-child{ margin-bottom: 0; }
   }
   .sb-tt{
     font-size: var(--rp-fs-xs);

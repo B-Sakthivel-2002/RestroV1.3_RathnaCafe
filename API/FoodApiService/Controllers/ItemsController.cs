@@ -37,6 +37,8 @@ public class ItemsController : ControllerBase
             Branchid = i.Branchid,
             Active = i.Active,
             Kitchenid = i.Kitchenid,
+            Taxpercent = i.Taxpercent,
+            Taxinclusive = i.Taxinclusive,
             Kitchenname = _context.Kitchens.Where(k => k.Kitchenid == i.Kitchenid).Select(k => k.Kitchenname).FirstOrDefault()
         }).ToListAsync();
 
@@ -67,6 +69,9 @@ public class ItemsController : ControllerBase
         string? kitchenError = await KitchenProblem(item.Kitchenid, branchId);
         if (kitchenError != null)
             return BadRequest(new { status = "Error", message = kitchenError, data = (object)null });
+        string? taxError = TaxProblem(item);
+        if (taxError != null)
+            return BadRequest(new { status = "Error", message = taxError, data = (object)null });
 
         var data = new Item
         {
@@ -76,7 +81,9 @@ public class ItemsController : ControllerBase
             Code = item.Code,
             Qty = item.Qty,
             Defaultprice = item.Defaultprice,
-            Kitchenid = item.Kitchenid
+            Kitchenid = item.Kitchenid,
+            Taxpercent = item.Taxpercent,
+            Taxinclusive = item.Taxinclusive
         };
         data.StampBranch(tenant, item.Branchid);
         await _context.Items.AddAsync(data);
@@ -96,6 +103,9 @@ public class ItemsController : ControllerBase
         string? kitchenError = await KitchenProblem(item.Kitchenid, existing.Branchid.GetValueOrDefault());
         if (kitchenError != null)
             return BadRequest(new { status = "Error", message = kitchenError, data = (object)null });
+        string? taxError = TaxProblem(item);
+        if (taxError != null)
+            return BadRequest(new { status = "Error", message = taxError, data = (object)null });
 
         item.KeepScopeOf(existing);
         _context.Entry(item).State = EntityState.Modified;
@@ -115,6 +125,16 @@ public class ItemsController : ControllerBase
         _context.Items.Remove(item);
         await _context.SaveChangesAsync();
         return Ok(new { status = "Success", message = "Item deleted successfully", data = item });
+    }
+
+    // Item tax: blank / 0 = no tax, else a percentage up to 100 (stored with 2 decimals).
+    private static string? TaxProblem(Item item)
+    {
+        if (item.Taxpercent is null or 0m) { item.Taxpercent = null; return null; }
+        if (item.Taxpercent < 0 || item.Taxpercent > 100)
+            return "Tax % must be between 0 and 100";
+        item.Taxpercent = decimal.Round(item.Taxpercent.Value, 2);
+        return null;
     }
 
     // Every saved item must name an active kitchen of its own branch (its KOT prints there).

@@ -373,6 +373,23 @@ export class DineinPage {
     });
   }
 
+  // Clear party: created by mistake, nothing ordered yet (until the first KOT). Frees all its seats.
+  async clearParty(p: any): Promise<void> {
+    if (!p || this.busy()) return;
+    if (!(await this.ui.confirm('Clear party', `Clear ${p.partycode}? All its seats are freed.`, 'Clear', true))) return;
+    this.busy.set(true);
+    this.query.closeParty(p.partyid).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.sheet.set(null);
+        try { localStorage.removeItem(`draft:party:${p.partyid}`); } catch { }
+        this.ui.toast(`${p.partycode} cleared`, 'success');
+        this.load();
+      },
+      error: err => { this.busy.set(false); this.ui.toast(apiError(err, 'Could not clear the party'), 'error'); this.load(); },
+    });
+  }
+
   openParty(p: any): void {
     // Seats held for a waitlist token: seat the guests or mark no-show.
     if (p?.status === 'held') { this.sheet.set({ kind: 'held', seat: null, party: p }); return; }

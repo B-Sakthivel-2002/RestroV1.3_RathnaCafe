@@ -132,6 +132,8 @@ export class QueryService {
   transferSeat(partyId: number, seatId: number, toPartyId: number): Observable<any> {
     return this.post(`Dinein/Parties/${partyId}/TransferSeat`, { seatId, toPartyId });
   }
+  /** Closes a party that has no open order (e.g. created by mistake) and frees its seats. */
+  closeParty(partyId: number): Observable<any> { return this.post(`Dinein/Parties/${partyId}/Close`, {}); }
   releaseSeat(partyId: number, seatId: number): Observable<any> { return this.post(`Dinein/Parties/${partyId}/ReleaseSeat`, { seatId }); }
   addTempSeat(tableId: number): Observable<any> { return this.post(`Dinein/Tables/${tableId}/TempSeat`, {}); }
   cancelReasons(): Observable<any> { return this.get('Dinein/CancelReasons'); }

@@ -18,7 +18,7 @@ import { AuthService } from '../core/services/auth.service';
 import { UiService } from '../core/services/ui.service';
 import { LiveHubService } from '../core/services/live-hub.service';
 import { apiError } from '../core/guards/auth-interceptor.service';
-import { Totals, discountLabel, previewTotals, rememberTaxMode, samePhone } from './bill-math';
+import { BillLine, Totals, discountLabel, previewTotals, samePhone } from './bill-math';
 
 // seatid / seatname / note: dine-in seat flow (seat the item is served to, null = All; note for the kitchen).
 interface DraftLine { itemid: number; name: string; code?: string; price: number; qty: number; seatid?: number | null; seatname?: string; note?: string; }
@@ -155,7 +155,7 @@ export class OrderPage implements OnInit {
   readonly totals = computed<Totals>(() => {
     const saved = this.savedTotals();
     if (this.hasDraft() || !saved) return this.preview();
-    if (!this.needsCalc()) return { subtotal: saved.subtotal, tax: saved.tax, discount: 0, extraamount: saved.extraamount, total: saved.total };
+    if (!this.needsCalc()) return { subtotal: saved.subtotal, tax: saved.tax, discount: saved.discount ?? 0, extraamount: saved.extraamount, total: saved.total, discounts: saved.discounts || [] };
     return this.calcTotals() ?? this.preview();
   });
   /** Saved totals cover every open order without discount; anything else is asked from Bill/Calculate. */
@@ -166,11 +166,8 @@ export class OrderPage implements OnInit {
     this.calcTotals.set(null);
     if (!this.hasDraft() && this.includedOrders().length && this.needsCalc()) this.calc$.next();
   }
-  readonly discountNote = computed(() => {
-    const d = this.selectedDiscount();
-    if (!d || d.discountname == 'customize' || !d.discountrangestatus || this.totals().discount > 0) return '';
-    return `"${d.discountname}" applies only to bills from ₹${Number(d.discountfrom)} to ₹${Number(d.discountto)}.`;
-  });
+  /** The "customize" discount of the master (cashier's typed extra amount); -1 = none. Others apply by themselves. */
+  readonly customIndex = computed(() => this.discounts().findIndex(d => d.discountname == 'customize'));
 
   constructor() {
     addIcons({
@@ -211,8 +208,7 @@ export class OrderPage implements OnInit {
         if (this.selectedDiscount()) this.ui.toast('Could not calculate the discount. Choose it again.', 'error');
         return;
       }
-      rememberTaxMode(res.data);
-      this.calcTotals.set({ subtotal: res.data.subtotal, tax: res.data.tax, discount: res.data.discount, extraamount: res.data.extraamount, total: res.data.total });
+      this.calcTotals.set({ subtotal: res.data.subtotal, tax: res.data.tax, discount: res.data.discount, extraamount: res.data.extraamount, total: res.data.total, discounts: res.data.discounts || [] });
     });
 
     this.phone$.pipe(
@@ -256,6 +252,31 @@ export class OrderPage implements OnInit {
   }
 
   // Party header: code, tables, people and its seats (the "Serve to" chips).
+  // Clear party: a party created by mistake can be removed until its first KOT is sent.
+  readonly clearingParty = signal(false);
+  readonly canClearParty = computed(() => {
+    const p = this.party();
+    return !!p && p.status === 'open' && !p.orders && this.sent().length === 0;
+  });
+
+  async clearParty(): Promise<void> {
+    const p = this.party();
+    if (!p || this.clearingParty()) return;
+    const extra = this.draft().length ? ' The items not sent to the kitchen are discarded.' : '';
+    if (!(await this.ui.confirm('Clear party', `Clear ${p.partycode}? Its seats are freed.${extra}`, 'Clear', true))) return;
+    this.clearingParty.set(true);
+    this.query.closeParty(this.partyId).subscribe({
+      next: () => {
+        this.clearingParty.set(false);
+        this.draft.set([]);
+        try { localStorage.removeItem(this.draftKey()); } catch { }
+        this.ui.toast(`${p.partycode} cleared`, 'success');
+        this.nav.navigateBack('/tabs/tables');
+      },
+      error: err => { this.clearingParty.set(false); this.ui.toast(apiError(err, 'Could not clear the party'), 'error'); },
+    });
+  }
+
   private loadParty(): void {
     this.query.getParty(this.partyId).subscribe({
       next: (r: any) => {
@@ -298,7 +319,6 @@ export class OrderPage implements OnInit {
           this.isPrinted.set(printed);
           this.updateBillId = billId;
           this.savedTotals.set(res.totals ?? null);
-          rememberTaxMode(res.totals);
           this.fillCustomerFromOrders(orders, res.billDetails);
           this.recalc();
         } else {
@@ -627,9 +647,21 @@ export class OrderPage implements OnInit {
     };
   }
 
+  // Item-wise tax of each menu item, by item id (from the menu: taxpercent / taxinclusive).
+  private readonly itemTax = computed(() => new Map(this.allItems().map(i =>
+    [Number(i.itemid), { taxpercent: Number(i.taxpercent) || 0, taxinclusive: i.taxinclusive !== false }])));
+
   private preview(): Totals {
-    const sentTotal = this.includedOrders().reduce((s, o) => s + (Number(o.totalprice) || 0), 0);
-    return previewTotals(sentTotal + this.draftTotal(), this.taxes, this.selectedDiscount(), this.customDiscount(), this.extras, this.typeId);
+    const tax = this.itemTax();
+    const line = (itemid: any, amount: number): BillLine =>
+      ({ amount, ...(tax.get(Number(itemid)) ?? { taxpercent: 0, taxinclusive: true }) });
+    const lines: BillLine[] = [
+      ...this.includedOrders().flatMap(o => (o.orderdetail || []).map((d: any) =>
+        line(d.itemid, Number(d.sumofprice ?? (Number(d.qty) || 0) * (Number(d.price) || 0)) || 0))),
+      ...this.draft().map(l => line(l.itemid, l.qty * l.price)),
+    ];
+    const custom = this.selectedDiscount()?.discountname == 'customize' ? Number(this.customDiscount()) || 0 : 0;
+    return previewTotals(lines, this.discounts(), custom, this.extras, this.typeId);
   }
 
   // ---------------- bill
@@ -724,7 +756,8 @@ export class OrderPage implements OnInit {
           billamount: t.total,
           tax: t.tax,
           extraamount: t.extraamount,
-          discount: t.discount,
+          // Only the typed "customize" amount: the API applies the automatic discounts itself.
+          discount: d?.discountname == 'customize' ? Number(this.customDiscount()) || 0 : 0,
           discountid: d ? [d.discountid] : [],
           orderids,
           taxid: this.taxes.map(x => x.taxid),

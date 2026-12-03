@@ -23,6 +23,13 @@ public class OrderDetail
     [JsonPropertyName("sumofprice")]
     public decimal SumOfPrice => (decimal)Qty * Price;
 
+    // Item-wise tax (null = not taxed); the order screens estimate unsent items with it.
+    [JsonPropertyName("taxpercent")]
+    public decimal? TaxPercent { get; set; }
+
+    [JsonPropertyName("taxinclusive")]
+    public bool TaxInclusive { get; set; }
+
     public int? Branchid { get; set; }
 
     public int? Outletid { get; set; }

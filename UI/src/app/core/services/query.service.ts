@@ -31,6 +31,9 @@ private branchDirectory$:any;
   // Last Dine-in screen data, shown at once when coming back while the fresh data loads.
   dineinSnapshot: { floors: any[], tables: any[] } | null = null;
 
+  // A master changed: the order screens load the menu / discounts again.
+  clearDiscountCache(): void { this.getDiscountsList$ = undefined; }
+
   clearCache(): void {
     this.dineinSnapshot = null;
     this.getCustomer$ = undefined;

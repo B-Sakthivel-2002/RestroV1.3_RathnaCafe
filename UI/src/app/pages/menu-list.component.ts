@@ -40,6 +40,7 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
                         <th scope="col">Description</th>     
                         <th scope="col">Current Price</th>      
                          <th scope="col">Code</th>
+                         <th scope="col">Tax</th>
                          <th scope="col">Status</th>  
                         @if(isOutletOwner){<th scope="col">Branch</th>}
                         <th scope="col" style="width:200px" >Action</th>
@@ -58,6 +59,11 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
                           <td>{{fs.description	}}</td>
                           <td>{{fs.defaultprice}}</td>
                              <td>{{fs.code}}</td>
+                             <td>
+                               @if (fs.taxpercent > 0) {
+                                 {{ fs.taxpercent | number:'1.0-2' }}% <small class="text-muted">{{ fs.taxinclusive ? 'Incl.' : 'Excl.' }}</small>
+                               } @else { <span class="text-muted">No tax</span> }
+                             </td>
                              <td [ngClass]="fs.active ? 'status-on' : 'status-off'">{{fs.active ? 'On' : 'Off'}}</td>
                           @if(isOutletOwner){<td>{{fs.branchid | branchName | async}}</td>}
                           <td class="custom-btn">  
@@ -142,6 +148,30 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
 
             <div class="row mb-3">
               <div class="col-md-6">
+                <label for="taxpercent" class="col-form-label">Tax %</label>
+                <input id="taxpercent" type="number" min="0" max="100" step="0.01" class="form-control" formControlName="taxpercent" placeholder="Blank = no tax" />
+                @if (menuForm.get('taxpercent')?.invalid) {
+                  <small class="text-danger">Enter a tax % from 0 to 100.</small>
+                } @else {
+                  <small class="text-muted">e.g. 5 (printed as CGST 2.5% + SGST 2.5%). Leave blank for no tax.</small>
+                }
+              </div>
+              <div class="col-md-6">
+                <label class="col-form-label d-block">Tax type</label>
+                <div class="btn-group w-100" role="group" aria-label="Tax type">
+                  <input type="radio" class="btn-check" id="taxIncl" [value]="true" formControlName="taxinclusive" />
+                  <label class="btn btn-outline-primary" for="taxIncl" [class.disabled]="!(menuForm.get('taxpercent')?.value > 0)">Inclusive</label>
+                  <input type="radio" class="btn-check" id="taxExcl" [value]="false" formControlName="taxinclusive" />
+                  <label class="btn btn-outline-primary" for="taxExcl" [class.disabled]="!(menuForm.get('taxpercent')?.value > 0)">Exclusive</label>
+                </div>
+                <small class="text-muted">
+                  {{ menuForm.get('taxinclusive')?.value ? 'Price includes the tax.' : 'Tax is added on top of the price.' }}
+                </small>
+              </div>
+            </div>
+
+            <div class="row mb-3">
+              <div class="col-md-6">
                 <label for="kitchenid" class="col-form-label">Kitchen</label>
                 <select id="kitchenid" class="form-select" formControlName="kitchenid">
                   <option [ngValue]="null" disabled>Select kitchen</option>
@@ -217,7 +247,9 @@ export class MenuListComponent {
       qty:1,
       code:'',
       active:true,
-      kitchenid:null as number | null
+      kitchenid:null as number | null,
+      taxpercent:null as number | null,
+      taxinclusive:true
   }
   constructor(private alertService: AlertService,private modalService: BsModalService,private query:QueryService,private fb:FormBuilder,private cdref: ChangeDetectorRef,private stateService:StateService){
 
@@ -242,7 +274,9 @@ export class MenuListComponent {
       qty:[this.initialMenuForm.qty]  ,
       code:[this.initialMenuForm.code,Validators.required],
       active:[this.initialMenuForm.active],
-      kitchenid:[this.initialMenuForm.kitchenid,Validators.required]
+      kitchenid:[this.initialMenuForm.kitchenid,Validators.required],
+      taxpercent:[this.initialMenuForm.taxpercent,[Validators.min(0),Validators.max(100)]],
+      taxinclusive:[this.initialMenuForm.taxinclusive]
     })
 
    // this.menuForm.get('categoryid')?.setValue('2');
@@ -347,7 +381,9 @@ export class MenuListComponent {
           qty:localmenuForm[0].qty,
           code:localmenuForm[0].code,
           active:localmenuForm[0].active,
-          kitchenid:localmenuForm[0].kitchenid ?? null
+          kitchenid:localmenuForm[0].kitchenid ?? null,
+          taxpercent:localmenuForm[0].taxpercent ?? null,
+          taxinclusive:localmenuForm[0].taxinclusive ?? true
         });
       } else {
         console.error('menu data not found for id:', inputId);
@@ -364,8 +400,11 @@ export class MenuListComponent {
     const branchid = this.saveBranchId;
     const outletid = Number(localStorage.getItem('outletid') || 1);
 
+    const tax = Number(this.menuForm.value.taxpercent);
     const outputParams = {
       ...this.menuForm.value,
+      taxpercent: tax > 0 ? tax : null,
+      taxinclusive: this.menuForm.value.taxinclusive !== false,
       branchid: branchid,
       outletid: outletid
     };

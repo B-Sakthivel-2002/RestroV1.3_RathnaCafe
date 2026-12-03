@@ -128,8 +128,8 @@ public class BillController : ControllerBase
 
             string billnumber = await _numbers.NextAsync(DocumentNumberService.Bill, branchid, order.Businessdate ?? DateHelper.GetBusinessDate(DateTime.Now));
 
-            // Amounts are calculated here from the orders, the chosen discount and BillingSettings:TaxInclusive;
-            // the client's numbers are not used (only the amount typed for a "customize" discount).
+            // Amounts are calculated here from the orders (item-wise tax, automatic discounts); the client's
+            // numbers are not used, except the amount typed for a "customize" discount (request.Discount).
             int? discountId = request.DiscountID?.FirstOrDefault(id => id > 0);
             var calc = await _calc.CalculateForOrdersAsync(branchid, requestedIds, discountId is > 0 ? discountId : null, (double)request.Discount);
 
@@ -147,7 +147,8 @@ public class BillController : ControllerBase
                 Tax = (decimal)calc.Tax,
                 Subtotal = (decimal)calc.SubTotal,
                 Discount = (decimal)calc.Discount,
-                Discountid = calc.Discount != 0 ? discountId : null,
+                Discountid = calc.Discount != 0 ? calc.DiscountId : null,
+                Customdiscount = calc.CustomDiscount > 0 ? (decimal)calc.CustomDiscount : null,
                 Extraamount = (decimal)calc.ExtraAmount,
                 Paidamount = request.Paidamount,
                 Paymentmode = request.Paymentmode,
@@ -315,12 +316,14 @@ public class BillController : ControllerBase
             {
                 return BadRequest(new { status = "Error", message = "Every order of this bill is cancelled. Cancel the bill instead." });
             }
-            int? billDiscountId = bill.Billdetails.Select(d => d.Discountid).FirstOrDefault(d => d > 0) ?? bill.Discountid;
-            var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), activeIds, billDiscountId, (double)(bill.Discount ?? 0m));
+            // Automatic discounts are worked out again; a typed "customize" amount is kept.
+            int? billDiscountId = bill.Discountid ?? bill.Billdetails.Select(d => d.Discountid).FirstOrDefault(d => d > 0);
+            var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), activeIds, billDiscountId, (double)(bill.Customdiscount ?? 0m));
             bill.Totalamount = (decimal)amounts.Total;
             bill.Tax = (decimal)amounts.Tax;
             bill.Subtotal = (decimal)amounts.SubTotal;
             bill.Discount = (decimal)amounts.Discount;
+            bill.Discountid = amounts.Discount != 0 ? amounts.DiscountId : null;
             bill.Extraamount = (decimal)amounts.ExtraAmount;
 
             bill.Paidamount = request.Paidamount;

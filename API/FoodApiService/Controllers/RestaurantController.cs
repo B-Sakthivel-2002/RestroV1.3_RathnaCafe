@@ -59,7 +59,9 @@ public class RestaurantController : ControllerBase
                     Name = od.Itemname,
                     Code = od.Code,
                     Qty = od.Qty ?? 0,
-                    Price = od.Defaultprice ?? 0m
+                    Price = od.Defaultprice ?? 0m,
+                    TaxPercent = od.Taxpercent,
+                    TaxInclusive = od.Taxinclusive
                 }).ToList()
             }).ToListAsync();
 

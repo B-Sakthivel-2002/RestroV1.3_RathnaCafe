@@ -23,6 +23,12 @@ public class Item : IBranchScoped
     // Kitchen that prepares the item; its KOT goes to that kitchen's printer.
     public int? Kitchenid { get; set; }
 
+    // Item-wise tax. Null or 0 = the item is not taxed.
+    public decimal? Taxpercent { get; set; }
+
+    // true = the price includes the tax (tax is taken out of it); false = tax is added on top.
+    public bool Taxinclusive { get; set; } = true;
+
     [JsonIgnore]
     public virtual Category Category { get; set; }
 
