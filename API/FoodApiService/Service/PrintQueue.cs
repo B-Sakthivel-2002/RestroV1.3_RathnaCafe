@@ -84,7 +84,7 @@ public class PrintQueue
                 }
                 _installedAt = DateTime.UtcNow;
             }
-            return _installed.Contains(printer) ? null : $"Printer '{printer}' not found on the API computer.";
+            return _installed.Contains(printer) ? null : $"Printer '{printer}' not found on the billing computer.";
         }
     }
 
@@ -129,7 +129,7 @@ public class PrintQueue
         {
             printDocument.PrinterSettings.PrinterName = printerName;
             if (!printDocument.PrinterSettings.IsValid)
-                throw new Exception($"Printer '{printerName}' not found on the API computer.");
+                throw new Exception($"Printer '{printerName}' not found on the billing computer.");
         }
 
         printDocument.Print();

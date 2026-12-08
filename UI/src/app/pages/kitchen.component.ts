@@ -98,7 +98,7 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
               @for (p of printers; track p) { <option [value]="p"></option> }
             </datalist>
             <small class="text-muted">
-              Printers installed on the API computer{{ printers.length ? '' : ' (none found)' }}. A network printer must be installed on that computer first.
+              Printers installed on the billing computer{{ printers.length ? '' : ' (none found)' }}. A network printer must be installed on that computer first.
             </small>
             @if (kitchenForm.get('printername')?.invalid && kitchenForm.get('printername')?.touched) {
               <div><small class="text-danger">Printer name is required.</small></div>

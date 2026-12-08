@@ -523,6 +523,11 @@ private branchDirectory$:any;
       )
   }
 
+  // Items and quantities of one bill.
+  getBillItems(billId: number): Observable<any> {
+    return this.http.get(AppSettings.apiUrl + 'Bill/' + billId + '/Items');
+  }
+
   getShortBillForReport(paramObj:any):Observable<any>{
 
       

@@ -31,13 +31,13 @@
     <!-- Seat flow: the seat the next items are served to (All by default). -->
     <ion-toolbar class="cat-bar">
       <div class="chip-row">
-        <span class="party-code" [style.background]="p.colour">{{ p.partycode }}</span>
+        <span class="party-code" [style.background]="partyColour()">{{ p.partycode }}</span>
         <button class="pill" [class.active]="partySeatId() === null" (click)="partySeatId.set(null)">All</button>
         @for (s of p.seats || []; track s.seatid) {
           <button class="pill" [class.active]="partySeatId() === s.seatid" (click)="partySeatId.set(s.seatid)">{{ s.seatname }}</button>
         }
         @if (canClearParty()) {
-          <button class="pill danger" [disabled]="clearingParty()" (click)="clearParty()">✕ Clear party</button>
+          <button class="pill danger" [disabled]="clearingParty()" (click)="clearParty()" aria-label="Clear party" title="Clear party">✕</button>
         }
       </div>
     </ion-toolbar>
@@ -140,7 +140,7 @@
           </div>
           <label class="field">
             <span>Phone</span>
-            <input [(ngModel)]="customerPhone" (ngModelChange)="onPhoneChange($event)" inputmode="tel" maxlength="20" autocomplete="off" />
+            <input [(ngModel)]="customerPhone" (ngModelChange)="onPhoneChange($event)" inputmode="tel" maxlength="15" autocomplete="off" />
           </label>
           @if (phoneMatches().length) {
             <div class="matches">
@@ -169,11 +169,11 @@
             </div>
             @for (l of draft(); track $index) {
               <div class="line">
-                <div class="ln-name">{{ l.name }}<small class="money">₹{{ l.price | number:'1.0-2' }}</small>
+                <div class="ln-name">{{ l.name }} ({{ l.price | number:'1.0-2' }})
                   @if (partyId) {
-                    <small class="seat-note">{{ l.seatname || 'All' }}{{ l.note ? ' · ' + l.note : '' }}
+                    <span class="seat-note">{{ l.seatname || 'All' }}{{ l.note ? ' · ' + l.note : '' }}
                       <button class="link" (click)="noteLine.set(noteLine() === l ? null : l)">{{ noteLine() === l ? 'Done' : l.note ? 'Edit note' : '+ Note' }}</button>
-                    </small>
+                    </span>
                   }
                 </div>
                 <div class="stepper sm">
@@ -192,10 +192,6 @@
                 </div>
               }
             }
-            <label class="field mb0 note">
-              <span><ion-icon name="chatbubble-outline"></ion-icon> Note for the kitchen</span>
-              <input [(ngModel)]="comment" (blur)="saveDraft()" maxlength="200" placeholder="e.g. less spicy" autocomplete="off" />
-            </label>
             <button class="btn primary block mt" (click)="sendKot()" [disabled]="sending()">
               @if (sending()) { <ion-spinner name="crescent"></ion-spinner> } @else { <ion-icon name="send-outline"></ion-icon> }
               Send KOT · {{ draftCount() }} item{{ draftCount() === 1 ? '' : 's' }}
@@ -224,8 +220,8 @@
               </div>
               @for (d of o.orderdetail; track d.orderdetailid) {
                 <div class="line ro">
-                  <div class="ln-name"><span class="q">{{ d.qty }}×</span> {{ d.name }}
-                    @if (partyId) { <small class="seat-note">{{ d.seatname || 'All' }}{{ d.note ? ' · ' + d.note : '' }}</small> }
+                  <div class="ln-name"><span class="q">{{ d.qty }}×</span> {{ d.name }} ({{ d.price | number:'1.0-2' }})
+                    @if (partyId) { <span class="seat-note">{{ d.seatname || 'All' }}{{ d.note ? ' · ' + d.note : '' }}</span> }
                   </div>
                   @if (partyId && o.status === 'submitted' && !isPrinted()) {
                     <button class="link danger" (click)="askCancel(d)">Cancel</button>
@@ -240,29 +236,9 @@
           <div class="empty small-empty"><ion-icon name="receipt-outline"></ion-icon><h3>Nothing ordered yet</h3></div>
         }
 
-        <!-- discount + totals -->
+        <!-- totals (automatic discounts are in them) -->
         @if (sent().length || hasDraft()) {
           <div class="card">
-            <div class="card-title"><ion-icon name="pricetag-outline"></ion-icon> Discount</div>
-            <!-- Automatic: every active discount whose range fits the bill. "customize" = a typed extra amount. -->
-            @for (a of totals().discounts || []; track $index) {
-              <div class="auto-disc"><span>{{ a.discountname }}</span><span class="money">− ₹{{ a.amount | number:'1.2-2' }}</span></div>
-            } @empty {
-              <small class="muted">No discount applies to this bill.</small>
-            }
-            @if (customIndex() >= 0) {
-              <div class="disc">
-                <button class="pill" [class.active]="discountIndex() === -1" (click)="chooseDiscount(-1)">No extra</button>
-                <button class="pill" [class.active]="discountIndex() === customIndex()" (click)="chooseDiscount(customIndex())">Extra amount</button>
-              </div>
-            }
-            @if (selectedDiscount()?.discountname === 'customize') {
-              <div class="custom">
-                <input type="number" inputmode="decimal" min="0" [ngModel]="customDiscount()" (ngModelChange)="customDiscount.set($event)" placeholder="Amount ₹" />
-                <button class="btn sm soft" (click)="applyCustom()">Apply</button>
-              </div>
-            }
-
             <div class="totals">
               <div><span>Sub total</span><span class="money">₹{{ totals().subtotal | number:'1.2-2' }}</span></div>
               <div><span>Tax</span><span class="money">₹{{ totals().tax | number:'1.2-2' }}</span></div>

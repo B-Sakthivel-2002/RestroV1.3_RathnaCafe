@@ -766,7 +766,7 @@ public class OrdersController : ControllerBase
 
         var list = await source.Select(o => new
         {
-            o.Orderid, o.Ordernumber, o.Status, o.Totalprice, o.Businessdate,
+            o.Orderid, o.Ordernumber, o.Status, o.Totalprice, o.Businessdate, o.Timedate,
             OrderStatus = o.Ordertypeid != 1
                 ? (o.Status == "cancelled" ? "cancelled" : (o.Orderdetails.Any(od => od.KOTStatus == null || od.KOTStatus.ToLower() == "readytoserve") ? "submitted" : "approved"))
                 : o.Status,

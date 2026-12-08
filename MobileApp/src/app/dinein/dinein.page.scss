@@ -99,7 +99,16 @@
 .seat-dock { position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--ion-safe-area-bottom, 0px) + 56px); z-index: 20;
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; background: var(--ion-card-background, #fff);
   border: 1px solid var(--ion-color-light-shade); border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: 13px;
-  .dock-btns { display: flex; gap: 8px; } }
+  .dock-btns { display: flex; gap: 8px; }
+  .cust { flex: 1 1 100%; min-width: 0; }
+  .cust-row { display: flex; gap: 8px; }
+  .cust-row input { flex: 1 1 0; min-width: 0; height: 40px; padding: 0 10px; font-size: 14px; border: 1px solid var(--ion-color-light-shade); border-radius: 8px;
+    background: transparent; color: inherit; }
+  .cust small { display: block; margin-top: 6px; color: var(--seat-ready); }
+  .cust small button { border: 0; background: transparent; color: var(--ion-color-primary); font-weight: 700; padding: 0 6px; }
+  .cust-matches { max-height: 30vh; overflow: auto; margin-bottom: 8px; border: 1px solid var(--ion-color-light-shade); border-radius: 8px; }
+  .cust-matches button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 6px 10px;
+    border: 0; background: transparent; color: inherit; font-size: 14px; text-align: left; } }
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 30; }
 .seat-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px;
   background: var(--ion-background-color, #fff); border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + var(--ion-safe-area-bottom, 0px));

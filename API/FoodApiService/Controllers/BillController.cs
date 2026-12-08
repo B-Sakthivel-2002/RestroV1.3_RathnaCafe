@@ -932,6 +932,27 @@ public class BillController : ControllerBase
         return Ok(new { status = "Success", message = "Bill retrieved successfully.", data = bill });
     }
 
+    // Items and quantities of one bill (view icon on the take away / home delivery screens).
+    [HttpGet("{id:int}/Items")]
+    public async Task<IActionResult> GetBillItems(int id)
+    {
+        var tenant = await _tenant.GetAsync();
+        if (!await _context.Billheaders.ForBranch(tenant).AnyAsync(b => b.Billid == id))
+            return NotFound(new { status = "Error", message = "Bill not found" });
+        var orderIds = await _context.Billdetails.AsNoTracking().Where(d => d.Billid == id && d.Order.Status != "cancelled")
+            .Select(d => d.Orderid).Distinct().ToListAsync();
+        var data = await _context.Orderdetails.AsNoTracking().Where(d => orderIds.Contains(d.Orderid))
+            .OrderBy(d => d.Orderdetailid)
+            .Select(d => new
+            {
+                d.Orderdetailid,
+                Name = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => i.Itemname).FirstOrDefault(),
+                d.Qty
+            })
+            .ToListAsync();
+        return Ok(new { status = "Success", data });
+    }
+
     [HttpPost("DeleteBill/{id}")]
     public async Task<IActionResult> DeleteBill(int id)
     {

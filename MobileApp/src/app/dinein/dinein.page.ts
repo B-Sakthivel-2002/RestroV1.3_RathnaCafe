@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -12,6 +13,7 @@ import { QueryService } from '../core/services/query.service';
 import { LiveHubService } from '../core/services/live-hub.service';
 import { AuthService } from '../core/services/auth.service';
 import { UiService } from '../core/services/ui.service';
+import { samePhone } from '../order/bill-math';
 import { apiError } from '../core/guards/auth-interceptor.service';
 
 // Same four looks as the web Dine in screen: Available (white), Order in Kitchen (red),
@@ -47,7 +49,7 @@ function readView(): 'cards' | 'plan' {
   selector: 'app-dinein',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon, IonRefresher, IonRefresherContent, DecimalPipe, NgTemplateOutlet],
+  imports: [IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon, IonRefresher, IonRefresherContent, DecimalPipe, NgTemplateOutlet, FormsModule],
   templateUrl: './dinein.page.html',
   styleUrls: ['./dinein.page.scss'],
 })
@@ -301,12 +303,65 @@ export class DineinPage {
     this.selected.set(allOn ? sel.filter(id => !free.includes(id)) : [...new Set([...sel, ...free])]);
   }
 
-  clearSelection(): void { this.selected.set([]); this.addTo.set(null); }
+  clearSelection(): void { this.selected.set([]); this.addTo.set(null); this.clearCustomer(); this.customers = null; }
+
+  // ---------------- customer of the new party (same rules as the web seat board)
+  newName = '';
+  newPhone = '';
+  /** Existing customer picked for the new party (null = new customer or none). */
+  readonly customer = signal<any>(null);
+  readonly matches = signal<any[]>([]);
+  readonly nameLocked = computed(() => !!this.customer() && !this.unnamed(this.customer()));
+  private customers: any[] | null = null;
+
+  /** Read once per selection, so customers added on other devices are found. */
+  loadCustomers(): void {
+    if (this.customers) return;
+    this.customers = [];
+    this.query.getCustomers().subscribe({
+      next: (r: any) => {
+        this.customers = r?.data || [];
+        // Typed before the list arrived.
+        if (this.newPhone) this.onPhone(this.newPhone); else this.suggest(this.newName, 'name');
+      },
+      error: () => { this.customers = null; },
+    });
+  }
+
+  /** "Guest" = saved earlier with a phone number only; the name can still be given. */
+  private unnamed(c: any): boolean { return !c?.name?.trim() || c.name === 'Guest'; }
+  private digits(v: any): string { return String(v ?? '').replace(/\D/g, ''); }
+
+  suggest(value: string, by: 'name' | 'phone'): void {
+    const text = by === 'name' ? (value || '').trim().toLowerCase() : this.digits(value);
+    this.matches.set(this.customer() || text.length < (by === 'name' ? 2 : 3) ? [] : (this.customers || [])
+      .filter(c => (by === 'name' ? (c.name || '').toLowerCase() : this.digits(c.contactnumber)).includes(text)).slice(0, 6));
+  }
+
+  onPhone(value: string): void {
+    // Another number = another customer. A picked customer without a number gets the one typed.
+    const picked = this.customer();
+    if (picked?.contactnumber && !samePhone(picked.contactnumber, value)) this.customer.set(null);
+    if (this.customer()) return;
+    const same = (this.customers || []).filter(c => samePhone(c.contactnumber, value));
+    if (same.length === 1) this.pickCustomer(same[0]);
+    else if (same.length) this.matches.set(same);
+    else this.suggest(value, 'phone');
+  }
+
+  pickCustomer(c: any): void {
+    this.customer.set(c);
+    if (!this.unnamed(c) || !this.newName.trim()) this.newName = this.unnamed(c) ? '' : c.name;
+    this.newPhone = c.contactnumber || '';
+    this.matches.set([]);
+  }
+
+  clearCustomer(): void { this.customer.set(null); this.newName = ''; this.newPhone = ''; this.matches.set([]); }
 
   newParty(): void {
     if (!this.selected().length || this.busy()) return;
     this.busy.set(true);
-    this.query.createParty(this.selected()).subscribe({
+    this.query.createParty(this.selected(), this.newName, this.newPhone, this.customer()?.customerid).subscribe({
       next: (r: any) => {
         this.busy.set(false);
         this.clearSelection();

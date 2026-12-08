@@ -24,3 +24,6 @@ MobileApp/android/keystore.properties
 .idea/
 .vscode/
 *.log
+
+# Customer build packages: kept on this computer only
+/Build Files/

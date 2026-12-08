@@ -149,8 +149,25 @@ type View = 'cards' | 'plan';
     @if (selected.size) {
       <div class="sb-dock">
         <span><b>{{ selected.size }}</b> seat(s): {{ selectedNames }}</span>
-        <input class="form-control form-control-sm" placeholder="Name (optional)" [(ngModel)]="newName" maxlength="100" />
-        <input class="form-control form-control-sm" placeholder="Phone (optional)" [(ngModel)]="newPhone" maxlength="20" inputmode="tel" />
+        <!-- New or existing customer: typing a name or number lists the matches of the customer master. -->
+        <div class="sb-cust">
+          <input class="form-control form-control-sm" placeholder="Name (optional)" aria-label="Customer name" autocomplete="off" maxlength="100"
+            [(ngModel)]="newName" (ngModelChange)="suggest($event, 'name')" (focus)="loadCustomers()" [readonly]="nameLocked" />
+          <input class="form-control form-control-sm" placeholder="Phone (optional)" aria-label="Customer phone" autocomplete="off" maxlength="15" inputmode="tel"
+            [(ngModel)]="newPhone" (ngModelChange)="onPhone($event)" (focus)="loadCustomers()" />
+          @if (customer) {
+            <span class="sb-known"><i class="pi pi-check-circle"></i> Existing customer</span>
+            <button type="button" class="btn btn-link btn-sm" (click)="clearCustomer()">Change</button>
+          }
+          @if (matches.length) {
+            <div class="sb-matches">
+              <small>Existing customers</small>
+              @for (c of matches; track c.customerid) {
+                <button type="button" (click)="pickCustomer(c)"><b>{{ c.name || 'No name' }}</b><span>{{ c.contactnumber || 'No phone' }}</span></button>
+              }
+            </div>
+          }
+        </div>
         @if (addTo) {
           <button type="button" class="btn btn-primary btn-sm" [disabled]="busy" (click)="addSeatsToParty()">Add to {{ addTo.partycode }}</button>
         }
@@ -220,6 +237,10 @@ export class SeatBoardComponent implements OnInit, OnDestroy {
   addTo: any = null;
   newName = '';
   newPhone = '';
+  // Existing customer picked for the new party (null = new customer or none).
+  customer: any = null;
+  matches: any[] = [];
+  private customers: any[] | null = null;
   busy = false;
   pending: { kind: SeatAction; seat: any; party: any } | null = null;
 
@@ -381,7 +402,61 @@ export class SeatBoardComponent implements OnInit, OnDestroy {
     this.build();
   }
 
-  clearSelection(): void { this.selected.clear(); this.addTo = null; this.newName = ''; this.newPhone = ''; this.build(); }
+  clearSelection(): void { this.selected.clear(); this.addTo = null; this.clearCustomer(); this.customers = null; this.build(); }
+
+  // ---- customer of the new party
+
+  // Read once per selection, so customers added on other devices are found.
+  loadCustomers(): void {
+    if (this.customers) return;
+    this.customers = [];
+    this.query.getBranchCustomers().subscribe({
+      next: (r: any) => {
+        this.customers = r?.data || [];
+        // Typed before the list arrived.
+        if (this.newPhone) this.onPhone(this.newPhone); else this.suggest(this.newName, 'name');
+      },
+      error: () => { this.customers = null; }
+    });
+  }
+
+  // "Guest" = saved earlier with a phone number only; the name can still be given.
+  private unnamed(c: any): boolean { return !c?.name?.trim() || c.name === 'Guest'; }
+  get nameLocked(): boolean { return !!this.customer && !this.unnamed(this.customer); }
+
+  private digits(v: any): string { return String(v ?? '').replace(/\D/g, ''); }
+
+  // Same rule as the API (PhoneMatch): digits only, last 10 when both have that many.
+  private samePhone(a: any, b: any): boolean {
+    const x = this.digits(a), y = this.digits(b);
+    if (x.length < 6 || y.length < 6) return false;
+    return x.length >= 10 && y.length >= 10 ? x.slice(-10) === y.slice(-10) : x === y;
+  }
+
+  suggest(value: string, by: 'name' | 'phone'): void {
+    const text = by === 'name' ? (value || '').trim().toLowerCase() : this.digits(value);
+    this.matches = this.customer || text.length < (by === 'name' ? 2 : 3) ? [] : (this.customers || [])
+      .filter(c => (by === 'name' ? (c.name || '').toLowerCase() : this.digits(c.contactnumber)).includes(text)).slice(0, 6);
+  }
+
+  onPhone(value: string): void {
+    // Another number = another customer. A picked customer without a number gets the one typed.
+    if (this.customer?.contactnumber && !this.samePhone(this.customer.contactnumber, value)) this.customer = null;
+    if (this.customer) return;
+    const same = (this.customers || []).filter(c => this.samePhone(c.contactnumber, value));
+    if (same.length === 1) this.pickCustomer(same[0]);
+    else if (same.length) this.matches = same;
+    else this.suggest(value, 'phone');
+  }
+
+  pickCustomer(c: any): void {
+    this.customer = c;
+    if (!this.unnamed(c) || !this.newName.trim()) this.newName = this.unnamed(c) ? '' : c.name;
+    this.newPhone = c.contactnumber || '';
+    this.matches = [];
+  }
+
+  clearCustomer(): void { this.customer = null; this.newName = ''; this.newPhone = ''; this.matches = []; }
 
   addSeatsMode(party: any): void {
     this.pending = null;
@@ -394,10 +469,11 @@ export class SeatBoardComponent implements OnInit, OnDestroy {
   newParty(): void {
     if (!this.selected.size || this.busy) return;
     this.busy = true;
-    this.dinein.createParty({ seatIds: Array.from(this.selected), customerName: this.newName, phone: this.newPhone }).subscribe({
+    this.dinein.createParty({ seatIds: Array.from(this.selected), customerId: this.customer?.customerid, customerName: this.newName, phone: this.newPhone }).subscribe({
       next: (r: any) => {
         this.busy = false;
         this.clearSelection();
+        this.query.clearCustomerCache(); // the order screen's list includes the new customer
         if (r?.data?.partyid) this.router.navigate(['/party', r.data.partyid]);
       },
       error: (e: any) => { this.busy = false; this.fail(e); this.load(); }

@@ -151,6 +151,27 @@
 
 @if (seatMode() && selected().length) {
   <div class="seat-dock">
+    @if (!addTo()) {
+      <!-- New or existing customer: typing a name or number lists the matches of the customer master. -->
+      <div class="cust">
+        @if (matches().length) {
+          <div class="cust-matches">
+            @for (c of matches(); track c.customerid) {
+              <button (click)="pickCustomer(c)"><b>{{ c.name || 'No name' }}</b><span>{{ c.contactnumber || 'No phone' }}</span></button>
+            }
+          </div>
+        }
+        <div class="cust-row">
+          <input placeholder="Name (optional)" aria-label="Customer name" maxlength="100" autocomplete="off" [readonly]="nameLocked()"
+            [(ngModel)]="newName" (ngModelChange)="suggest($event, 'name')" (focus)="loadCustomers()" />
+          <input placeholder="Phone (optional)" aria-label="Customer phone" maxlength="15" inputmode="tel" autocomplete="off"
+            [(ngModel)]="newPhone" (ngModelChange)="onPhone($event)" (focus)="loadCustomers()" />
+        </div>
+        @if (customer()) {
+          <small>Existing customer <button (click)="clearCustomer()">Change</button></small>
+        }
+      </div>
+    }
     <span><b>{{ selected().length }}</b> seat(s): {{ selectedNames() }}</span>
     <div class="dock-btns">
       <button class="btn outline sm" (click)="clearSelection()">Clear</button>

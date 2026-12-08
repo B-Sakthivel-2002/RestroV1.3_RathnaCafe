@@ -55,11 +55,12 @@ export interface IShortBillForReport {
           <div class="lft">
             <div class="cnt-scrl">
               @if (typeId != 1) {
-                <div class="sh-grd-bg">
+                <div class="sh-grd-bg" [class.with-view]="billView">
                   <div class="sh-grd-cnt header">
                     <span>Bill Id</span>
                     <span>Order No.</span>
                     <span>Amt</span>
+                    @if (billView) { <span></span> }
                   </div>
                   @for (ot of getAllOrderlist; track ot.billId) {
                     <div class="sh-grd-cnt">
@@ -68,6 +69,11 @@ export interface IShortBillForReport {
                       <span
                         ><b>{{ ot.totalAmount }}</b></span
                       >
+                      @if (billView) {
+                        <button type="button" class="view-btn" title="View items" [attr.aria-label]="'View items of bill ' + ot.billId" (click)="viewBill(ot, billItemsTemplate)">
+                          <i class="pi pi-eye"></i>
+                        </button>
+                      }
                     </div>
                   }
                 </div>
@@ -133,17 +139,19 @@ export interface IShortBillForReport {
                   <p class="spl-bg">{{ tableName }}</p>
                 </div>
               </div>
-              <!-- One row: customer / comments / discount, then the dine-in table actions. -->
+              <!-- One row: customer / comments / discount, then the dine-in table actions.
+                   Dine-in, take away, home delivery: customer is in the footer, KOT comments and discount are hidden. -->
+              @if (!footerCustomer || (typeId == 1 && +tableId > 0 && !partyId)) {
               <div class="mini-tab bill-tools">
-                <button
-                  class="btn btn-outline-primary"
-                  [class.active]="miniTabOption['customer']"
-                  title="Customer"
-                  (click)="handleSelectOption('customer')"
-                  [disabled]="isPrinted"
-                >
-                  <i class="pi pi-user-plus"></i>
-                </button>
+                @if (!footerCustomer) {
+                  <button
+                    class="btn btn-outline-primary"
+                    [title]="customerLabel || 'Customer'"
+                    (click)="openCustomer(customerTemplate)"
+                    [disabled]="isPrinted"
+                  >
+                    <i class="pi pi-user-plus"></i>
+                  </button>
 
                 <button
                   class="btn btn-outline-primary"
@@ -158,13 +166,13 @@ export interface IShortBillForReport {
                   class="btn btn-outline-primary"
                   [class.active]="miniTabOption['discount']"
                   title="Discount"
-                  [disabled]="(typeId == 1 && !this.isSettle) || isPrinted"
+                  [disabled]="isPrinted"
                   (click)="handleSelectOption('discount')"
                 >
                   %
                 </button>
+                }
                 @if (typeId == 1 && +tableId > 0 && !partyId) {
-                  <span class="tools-sep" aria-hidden="true"></span>
                   <button type="button" class="btn btn-outline-secondary tool-txt" (click)="openTableAction('transfer')" title="Move this table's orders to a free table">
                     <i class="pi pi-arrow-right-arrow-left"></i> Transfer
                   </button>
@@ -176,23 +184,22 @@ export interface IShortBillForReport {
                   </button>
                 }
               </div>
+              }
               @if (partyId && party) {
                 <!-- Seat flow: the seat the next items are served to (All by default). -->
                 <div class="party-seats">
-                  <span class="party-code" [style.background]="party.colour">{{ party.partycode }}</span>
+                  <span class="party-code" [style.background]="partyColour">{{ party.partycode }}</span>
                   <span class="party-lbl">Serve to</span>
+                  <!-- One line however many seats: swipe, or turn the mouse wheel over it. -->
+                  <div class="seat-strip" (wheel)="scrollSeats($event)">
                   <button type="button" class="btn btn-sm" [class.btn-primary]="partySeatId === null" [class.btn-outline-primary]="partySeatId !== null" (click)="partySeatId = null">All</button>
                   @for (s of party.seats || []; track s.seatid) {
                     <button type="button" class="btn btn-sm" [class.btn-primary]="partySeatId === s.seatid" [class.btn-outline-primary]="partySeatId !== s.seatid" (click)="partySeatId = s.seatid">{{ s.seatname }}</button>
                   }
+                  </div>
                   @if (party.status === 'open') {
                     <button type="button" class="btn btn-sm btn-outline-secondary" (click)="openAddSeats(addSeatsTemplate)" title="More guests joined: add seats to this party">
                       <i class="pi pi-plus"></i> Seats
-                    </button>
-                  }
-                  @if (canClearParty) {
-                    <button type="button" class="btn btn-sm btn-outline-danger ms-auto" [disabled]="clearingParty" (click)="clearParty()" title="Created by mistake? Frees the seats. Only until the first KOT.">
-                      <i class="pi pi-times-circle"></i> Clear party
                     </button>
                   }
                 </div>
@@ -210,75 +217,7 @@ export interface IShortBillForReport {
             </div>
 
             <div class="container-bill ct-frm-bg">
-              <div class="child" [class.show]="miniTabOption['customer']">
-                <div class="row">
-                  <div class="col-6">
-                    <div class="form-group">
-                      <h4 class="sb-tt">Customer name</h4>
-                      <input
-                        type="text"
-                        class="form-control"
-                        [(ngModel)]="selectedcustomername"
-                        (ngModelChange)="onCustomerNameChange($event)"
-                        [typeahead]="customerList"
-                        typeaheadOptionField="name"
-                        [typeaheadMinLength]="3"
-                        [typeaheadWaitMs]="200"
-                        (typeaheadOnSelect)="onCustomerSelect($event)"
-                        [disabled]="selectedcustomerid > 0"
-                        [title]="selectedcustomerid > 0 ? 'Existing customer - change the phone number to enter another customer' : ''"
-                        placeholder="Search customer..."
-                      />
-                    </div>
-                  </div>
-                  <div class="col-6">
-                    <div class="form-group">
-                      <h4 class="sb-tt">Phone Number</h4>
-                      <input
-                        type="text"
-                        class="form-control"
-                        inputmode="tel"
-                        maxlength="20"
-                        [(ngModel)]="selectedcustomerphoneno"
-                        (ngModelChange)="onPhoneChange($event)"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                @if (phoneMatches.length > 1) {
-                  <div class="row">
-                    <div class="col-12">
-                      <div class="form-group">
-                        <h4 class="sb-tt">Existing customers with this number</h4>
-                        <div class="list-group">
-                          @for (c of phoneMatches; track c.customerid) {
-                            <button type="button" class="list-group-item list-group-item-action py-1" (click)="applyCustomer(c)">
-                              {{ c.name || 'No name' }} &middot; {{ c.contactnumber }}{{ c.address ? ' &middot; ' + c.address : '' }}
-                            </button>
-                          }
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                }
-
-                <div class="row">
-                  <div class="col-12">
-                    <div class="form-group">
-                      <h4 class="sb-tt">Address</h4>
-                      <textarea
-                        class="form-control"
-                        rows="1"
-                        [(ngModel)]="selectedcustomeraddress"
-                      >
-                      </textarea>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="child" [class.show]="miniTabOption['comments']">
+              <div class="child" [class.show]="miniTabOption['comments'] && !footerCustomer">
                 <div class="row">
                   <div class="col-12">
                     <div class="form-group">
@@ -295,7 +234,7 @@ export interface IShortBillForReport {
                 </div>
               </div>
 
-              <div class="child" [class.show]="miniTabOption['discount']">
+              <div class="child" [class.show]="miniTabOption['discount'] && !footerCustomer">
                 <!-- Discounts are automatic (every active discount whose range fits the bill);
                      "customize" in the Discount master lets the cashier add a typed amount on top. -->
                 <h4 class="sb-tt">Applied automatically</h4>
@@ -328,12 +267,11 @@ export interface IShortBillForReport {
               class="container-bill"
               #customPrintOut
               id="customPrintOut"
-              [class.minimize]="miniTabFlag"
+              [class.minimize]="miniTabFlag && !footerCustomer"
             >
               <div class="order-list spl-bg">
                 <div class="ls hd">
                   <h2 class="text-left">Menu Name</h2>
-                  <p>Rate</p>
                   <p>Quantity</p>
                   <p>T.Price</p>
                 </div>
@@ -397,16 +335,15 @@ export interface IShortBillForReport {
                     ) {
                       <div class="ls" [attr.data-kot]="ls.orderid != 0 && typeId == 1 ? kotStage(bl) : null" [attr.title]="ls.orderid != 0 && typeId == 1 ? kotStageText(bl) : null">
                         <h2>
-                          <span>{{ bl.name }}</span>
-                          @if (partyId) {
-                            <small class="party-line">{{ bl.seatname || 'All' }}{{ bl.note ? ' · ' + bl.note : '' }}
+                          <span>{{ bl.name }} ({{ bl.price }})</span>
+                          @if (itemNotes) {
+                            <small class="party-line">{{ partyId ? (bl.seatname || 'All') + (bl.note ? ' · ' : '') : '' }}{{ bl.note }}
                               @if (ls.orderid == 0) {
                                 <button type="button" class="note-btn" (click)="noteLine = noteLine === bl ? null : bl">{{ noteLine === bl ? 'Done' : bl.note ? 'Edit note' : '+ Note' }}</button>
                               }
                             </small>
                           }
                         </h2>
-                        <p>({{ bl.price }})</p>
                         @if (ls.orderid != 0 && editDraft?.orderid === ls.orderid) {
                           <p>
                             <span (click)="changeDraftQty(ind, -1)" class="btn btn-outline-secondary btn-sm">-</span>{{ bl.qty }}
@@ -438,7 +375,7 @@ export interface IShortBillForReport {
                           }
                         </p>
                       </div>
-                      @if (partyId && ls.orderid == 0 && noteLine === bl) {
+                      @if (itemNotes && ls.orderid == 0 && noteLine === bl) {
                         <div class="party-note">
                           @for (n of quickNotes; track n) {
                             <button type="button" class="btn btn-sm" [class.btn-primary]="hasNote(bl, n)" [class.btn-outline-secondary]="!hasNote(bl, n)" (click)="toggleNote(bl, n)">{{ n }}</button>
@@ -551,6 +488,7 @@ export interface IShortBillForReport {
                     </div>
                     <!-- (click)="setNewBill()" -->
 
+                    @if (showSettle) {
                     <button
                       class="btn btn-primary pos-pay"
                       (click)="typeId != 1 ? settleInline() : openModal(settleTemplate, 'settle')"
@@ -558,7 +496,8 @@ export interface IShortBillForReport {
                     >
                       Settle
                     </button>
-                    @if (typeId != 1 && isSettle) {
+                    }
+                    @if (typeId != 1 && isSettle && showSettle) {
                       <button type="button" class="btn btn-link btn-sm px-1" title="Unpaid / complimentary / split payment" (click)="openModal(settleTemplate, 'settle')">More</button>
                     }
                     @if (typeId == 1) {
@@ -607,6 +546,22 @@ export interface IShortBillForReport {
                       <i class="pi pi-save"></i>
                     </button>
 
+                    @if (footerCustomer) {
+                      <!-- Right end of the footer: customer, clear party. -->
+                      <div class="bill-end">
+                        <button type="button" class="btn btn-outline-primary" [title]="customerLabel || 'Customer'" aria-label="Customer"
+                          [disabled]="isPrinted" (click)="openCustomer(customerTemplate)">
+                          <i class="pi pi-user-plus"></i>
+                        </button>
+                        @if (partyId && canClearParty) {
+                          <button type="button" class="btn btn-outline-danger" title="Clear party (frees the seats, only until the first KOT)" aria-label="Clear party"
+                            [disabled]="clearingParty" (click)="clearParty()">
+                            <i class="pi pi-times-circle"></i>
+                          </button>
+                        }
+                      </div>
+                    }
+
                     <!-- <button
                       class="btn btn-primary"
                       (click)="openModal(discountTemplate, 'discount')"
@@ -622,6 +577,87 @@ export interface IShortBillForReport {
         </div>
       </div>
     </div>
+
+    <!-- View only: the items of a bill in the list on the left. -->
+    <ng-template #billItemsTemplate>
+      <div class="modal-header">
+        <h4 class="modal-title pull-left">Bill {{ viewedBill?.billId }}</h4>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="billItemsModalRef?.hide()"></button>
+      </div>
+      <div class="modal-body">
+        @if (viewedItems) {
+          <table class="table mb-0">
+            <thead><tr><th>Item</th><th class="text-end">Quantity</th></tr></thead>
+            <tbody>
+              @for (i of viewedItems; track i.orderdetailid) {
+                <tr><td>{{ i.name }}</td><td class="text-end">{{ i.qty }}</td></tr>
+              } @empty {
+                <tr><td colspan="2">No items</td></tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <p class="text-muted mb-0">Loading...</p>
+        }
+      </div>
+    </ng-template>
+
+    <!-- Customer of the order: what is typed here is kept as it is typed; Done only closes the popup. -->
+    <ng-template #customerTemplate>
+      <div class="modal-header">
+        <h4 class="modal-title pull-left">Customer</h4>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="customerModalRef?.hide()"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row mb-3">
+          <div class="col-md-6">
+            <label for="custName" class="col-form-label">Customer name</label>
+            <input
+              id="custName"
+              type="text"
+              class="form-control"
+              maxlength="100"
+              autocomplete="off"
+              [(ngModel)]="selectedcustomername"
+              (ngModelChange)="onCustomerNameChange($event)"
+              [typeahead]="customerList"
+              typeaheadOptionField="name"
+              [typeaheadMinLength]="3"
+              [typeaheadWaitMs]="200"
+              (typeaheadOnSelect)="onCustomerSelect($event)"
+              [disabled]="selectedcustomerid > 0"
+              placeholder="Search customer..."
+            />
+            @if (selectedcustomerid > 0) {
+              <small class="text-muted">Existing customer. Use Clear to enter another one.</small>
+            }
+          </div>
+          <div class="col-md-6">
+            <label for="custPhone" class="col-form-label">Phone number</label>
+            <input id="custPhone" type="text" class="form-control" inputmode="tel" maxlength="15" autocomplete="off"
+              [(ngModel)]="selectedcustomerphoneno" (ngModelChange)="onPhoneChange($event)" />
+          </div>
+        </div>
+        @if (phoneMatches.length > 1) {
+          <div class="mb-3">
+            <label class="col-form-label">Existing customers with this number</label>
+            <div class="list-group">
+              @for (c of phoneMatches; track c.customerid) {
+                <button type="button" class="list-group-item list-group-item-action" (click)="applyCustomer(c)">
+                  {{ c.name || 'No name' }} &middot; {{ c.contactnumber }}{{ c.address ? ' · ' + c.address : '' }}
+                </button>
+              }
+            </div>
+          </div>
+        }
+        <label for="custAddress" class="col-form-label">Address</label>
+        <textarea id="custAddress" class="form-control" rows="2" [(ngModel)]="selectedcustomeraddress"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" (click)="clearCustomer()">Clear</button>
+        <button type="button" class="btn btn-primary" (click)="customerModalRef?.hide()">Done</button>
+      </div>
+    </ng-template>
 
     <ng-template #addSeatsTemplate>
       <div class="modal-header">
@@ -867,8 +903,11 @@ export interface IShortBillForReport {
     /* Customer, comments, discount, transfer, merge and split bill on one line. */
     .bill-tools { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; overflow-x: auto; }
     .bill-tools .btn { margin: 0; flex: 0 0 auto; white-space: nowrap; }
+    .with-view .sh-grd-cnt { grid-template-columns: 34px minmax(0, 1fr) 52px 22px; gap: 6px; }
+    .with-view .sh-grd-cnt.header span { white-space: normal; }
+    .view-btn { border: 0; background: none; padding: 0; color: var(--rp-primary); }
+    .bill-end { display: flex; gap: 8px; margin-left: auto; }
     .bill-tools .tool-txt { padding: 4px 10px; font-size: var(--rp-fs-sm); }
-    .bill-tools .tools-sep { flex: 0 0 1px; align-self: stretch; margin: 2px 4px; background: var(--rp-border); }
     .pay-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 15px; border-top: 1px solid var(--rp-border); background: var(--rp-surface-alt); }
     .pay-modes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
     .pay-label, .pay-detail label { font-size: var(--rp-fs-xs); color: var(--rp-text-muted); margin: 0 4px 0 0; }
@@ -896,18 +935,22 @@ export interface IShortBillForReport {
     .auto-disc li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--rp-border); font-size: var(--rp-fs-sm); }
     .auto-disc li:last-child { border-bottom: 0; }
     .auto-disc li b { color: var(--rp-success, #16a34a); }
-    .party-seats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; background: var(--rp-surface); border-bottom: 1px solid var(--rp-border); }
+    .seat-strip { display: flex; gap: 6px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 2px 0; }
+    .party-seats > *, .seat-strip .btn { flex-shrink: 0; white-space: nowrap; }
+    .party-seats { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 4px 14px; background: var(--rp-surface); border-bottom: 1px solid var(--rp-border); }
     .add-seats .as-table { padding: 8px 0; border-bottom: 1px dashed var(--rp-border); }
     .add-seats .as-table:last-child { border-bottom: 0; }
     .add-seats .as-tname { display: flex; align-items: center; gap: 4px; font-weight: 600; margin-bottom: 6px; }
     .add-seats .as-seats { display: flex; flex-wrap: wrap; gap: 6px; }
     .add-seats .as-seats .btn { min-width: 48px; font-weight: 600; }
-    .party-seats .btn { min-width: 44px; padding: 3px 10px; font-size: var(--rp-fs-sm); font-weight: 600; }
+    .party-seats .btn { margin: 0; min-width: 44px; padding: 3px 10px; font-size: var(--rp-fs-sm); font-weight: 600; }
     .party-code { color: var(--rp-on-primary); background: var(--rp-primary); font-weight: 700; font-size: var(--rp-fs-sm); border-radius: var(--rp-radius); padding: 4px 10px; line-height: 1.2; }
     .party-lbl { font-size: var(--rp-fs-xs); color: var(--rp-text-muted); margin: 0 2px 0 4px; }
-    .party-line { display: block; font-size: var(--rp-fs-xs); color: var(--rp-text-muted); font-weight: 400; }
+    /* No rate column: the rate is in braces after the item name, which takes its width. */
+    #customPrintOut .order-list .ls:not(.spl) h2 { width: 56%; }
+    .party-line { margin-left: 8px; font-size: var(--rp-fs-xs); color: var(--rp-text-muted); font-weight: 400; }
     /* Item note: closed by default (one "+ Note" link per new item); opened for one item at a time. */
-    .note-btn { border: 0; background: none; padding: 0 0 0 6px; color: var(--rp-primary); font-size: var(--rp-fs-xs); font-weight: 600; }
+    .note-btn { white-space: nowrap; border: 0; background: none; padding: 0 0 0 6px; color: var(--rp-primary); font-size: var(--rp-fs-xs); font-weight: 600; }
     .party-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 6px; }
     .party-note .btn { padding: 0 7px; font-size: var(--rp-fs-xs); line-height: 1.6; }
     .party-note .form-control { flex: 1 1 120px; min-width: 0; height: 26px; padding: 0 8px; font-size: var(--rp-fs-xs); }
@@ -971,10 +1014,41 @@ export class OrderComponent implements OnInit {
   cancelError = '';
   cancelBusy = false;
 
-  private loadParty(): void {
+  // Same colour as the party's seats on the seat board: its stage, red once it is being billed.
+  get partyColour(): string {
+    if (this.party?.status !== 'open') return 'var(--rp-danger)';
+    const stage = ['ordered', 'ready', 'served'].includes(this.party.stage) ? this.party.stage : 'seated';
+    return `var(--rp-seat-${stage})`;
+  }
+
+  // Live: only the stage / status behind the colour, so nothing being typed is touched.
+  private refreshPartyStage(): void {
+    if (!this.partyId) return;
+    this.dinein.party(this.partyId).subscribe({
+      next: (r: any) => {
+        const p = r?.data?.party;
+        if (!p || p.status === 'closed' || p.partyid !== this.party?.partyid) return;
+        this.party.stage = p.stage;
+        this.party.status = p.status;
+      },
+      error: () => {},
+    });
+  }
+
+  // Item-wise kitchen notes ("+ Note"): party orders, take away (2) and home delivery (3).
+  get itemNotes(): boolean {
+    return !!this.partyId || this.typeId == 2 || this.typeId == 3;
+  }
+
+  private loadNoteSettings(): void {
     this.dinein.settings().subscribe({
       next: (r: any) => { this.quickNotes = r?.data?.quickNotes || []; this.pinAfterKot = r?.data?.pinAfterKot !== false; },
+      error: () => {}, // own notes can still be typed
     });
+  }
+
+  private loadParty(): void {
+    this.loadNoteSettings();
     this.dinein.party(this.partyId).subscribe({
       next: (r: any) => {
         this.party = r?.data?.party;
@@ -986,10 +1060,30 @@ export class OrderComponent implements OnInit {
         this.tableId = this.party.tableids?.[0] ?? 0;
         this.tableName = this.party.partycode + (this.party.tables ? ' · ' + this.party.tables : '') + ' · ' + this.party.people + ' people';
         if (this.partySeatId && !(this.party.seats || []).some((s: any) => s.seatid === this.partySeatId)) this.partySeatId = null;
+        this.partyCustomer = r.data.customer || null;
+        this.prefillPartyCustomer();
         this.changeDetectRef.detectChanges();
       },
       error: () => this.router.navigate(['/dinein']),
     });
+  }
+
+  // The name / phone given on the seat board (or by the waitlist token) start the order.
+  // Once only, so a customer removed on this screen does not come back after each KOT.
+  private partyCustomer: any = null;
+  private customerFilledFor = 0;
+  private prefillPartyCustomer(): void {
+    const p = this.party;
+    if (!p || p.partyid !== this.partyId || this.customerFilledFor === this.partyId) return;
+    this.customerFilledFor = this.partyId;
+    if (this.selectedcustomerid > 0 || this.selectedcustomername?.trim() || this.selectedcustomerphoneno) return;
+    if (this.partyCustomer) {
+      this.applyCustomer(this.partyCustomer);
+    } else if (p.customername || p.phone) {
+      this.selectedcustomername = p.customername || '';
+      this.selectedcustomerphoneno = p.phone || null;
+      this.onPhoneChange(p.phone); // an existing customer with this number is picked up
+    }
   }
 
   // ---- Add seats: more guests of the same party sit down after it was created ----
@@ -1105,6 +1199,14 @@ export class OrderComponent implements OnInit {
     return id ? (this.party?.seats || []).find((s: any) => s.seatid === id)?.seatname || '' : 'All';
   }
 
+  // Mouse wheel moves the seat strip sideways (touch screens swipe it).
+  scrollSeats(ev: WheelEvent): void {
+    const el = ev.currentTarget as HTMLElement;
+    if (el.scrollWidth <= el.clientWidth || !ev.deltaY) return;
+    ev.preventDefault();
+    el.scrollLeft += ev.deltaY;
+  }
+
   hasNote(line: any, n: string): boolean {
     return String(line.note || '').split(',').map((x: string) => x.trim()).includes(n);
   }
@@ -1196,7 +1298,6 @@ export class OrderComponent implements OnInit {
   miniTabFlag: boolean = false;
 
   miniTabOption: { [key: string]: boolean } = {
-    customer: false,
     comments: false,
     discount: false,
   };
@@ -1423,6 +1524,10 @@ width: 150px;
     merge(this.hub.on('OrderUpdated'), this.hub.resync$)
       .pipe(debounceTime(400), takeUntil(this.destroy$))
       .subscribe(() => this.refreshKotStatus());
+    // The same events the seat board listens to.
+    merge(this.hub.on('OrderUpdated'), this.hub.on('OrderSettled'), this.hub.on('SeatingChanged'), this.hub.on('TableStatus'), this.hub.resync$)
+      .pipe(debounceTime(400), takeUntil(this.destroy$))
+      .subscribe(() => this.refreshPartyStage());
     this.calc$
       .pipe(
         switchMap(() => this.query.calculateBill(this.buildCalcRequest()).pipe(catchError(() => of(null)))),
@@ -1538,6 +1643,46 @@ width: 150px;
     // console.log(inputValue);
   }
 
+  // "name · phone" of the order's customer ('' when none): hover text of the customer icon.
+  get customerLabel(): string {
+    return [this.selectedcustomername, this.selectedcustomerphoneno].filter(Boolean).join(' · ');
+  }
+
+  // View icon in the bill list: take away (2) and home delivery (3).
+  get billView(): boolean {
+    return this.typeId == 2 || this.typeId == 3;
+  }
+
+  billItemsModalRef?: BsModalRef;
+  viewedBill: any = null;
+  viewedItems: any[] | null = null;
+  viewBill(bill: any, template: TemplateRef<void>): void {
+    this.viewedBill = bill;
+    this.viewedItems = null;
+    this.billItemsModalRef = this.modalService.show(template);
+    this.query.getBillItems(bill.billId).subscribe({
+      next: (r: any) => { if (this.viewedBill === bill) this.viewedItems = r?.data || []; },
+      error: (e: any) => {
+        this.billItemsModalRef?.hide();
+        this.alertService.showAlert('Error', e?.error?.message || 'Could not load the items');
+      },
+    });
+  }
+
+  customerModalRef?: BsModalRef;
+  openCustomer(template: TemplateRef<void>): void {
+    this.customerModalRef = this.modalService.show(template);
+  }
+
+  clearCustomer(): void {
+    this.selectedcustomerid = 0;
+    this.selectedcustomername = '';
+    this.selectedcustomerphoneno = null;
+    this.selectedcustomeraddress = '';
+    this.selectedcustomeremail = '';
+    this.phoneMatches = [];
+  }
+
   // An existing customer: its stored name / phone / address are used and the name is locked.
   applyCustomer(customer: any): void {
     this.selectedcustomerid = customer.customerid;
@@ -1643,6 +1788,8 @@ width: 150px;
         this.floorId = this.floorId ?? 0;
         this.tableName = this.tableName ?? '';
         this.loadParty();
+      } else if (this.itemNotes) {
+        this.loadNoteSettings();
       }
       // Angular reuses this screen when moving between menu entries (e.g. Take away -> Express Stall):
       // drop the unsent order and re-pick the categories for the new order type.
@@ -1728,6 +1875,18 @@ width: 150px;
 
   // API appsettings BillingSettings:ExpressStallNoTax: Express Stall orders are not taxed.
   expressStallNoTax = false;
+
+  // Dine-in (1), take away (2), home delivery (3): customer button in the footer, no tool row buttons.
+  get footerCustomer(): boolean {
+    return [1, 2, 3].includes(Number(this.typeId));
+  }
+
+  // Take away (2) and home delivery (3) bill with "KOT & Print Bill". Settle shows there only for an order
+  // that is already sent and still open (a reopened bill), which cannot be closed any other way.
+  get showSettle(): boolean {
+    if (this.typeId != 2 && this.typeId != 3) return true;
+    return this.isSettle && (this.postBill?.orders || []).some((o: any) => o.orderid);
+  }
 
   get isExpressStall(): boolean {
     return this.branchHasStall && isExpressStallType(this.orderTypeList.find((x: any) => x.ordertypeid == this.typeId));
@@ -1997,6 +2156,7 @@ width: 150px;
       ? this.selectedcustomerid
       : 0;
     orderDetail.waiterid = this.selectedwaiterid ? this.selectedwaiterid : 0;
+    orderDetail.timedate = new Date().toISOString(); // when the KOT is sent, not when the first item was added
     orderDetail.comments = this.inputComment;
     orderDetail.guestlabel = this.splitMode && !this.partyId ? this.selectedGuest : null;
     orderDetail.partyid = this.partyId || null;
@@ -2216,12 +2376,8 @@ width: 150px;
       discountid: [],
       extraList: [],
     };
-    this.selectedcustomerid = 0;
-    this.selectedcustomername = '';
-    this.selectedcustomerphoneno = null;
-    this.selectedcustomeraddress = '';
-    this.selectedcustomeremail = '';
-    this.phoneMatches = [];
+    this.clearCustomer();
+    this.customerFilledFor = 0;
     this.inputComment = '';
     this.payMode = 'cash';
     this.cashReceived = null;
@@ -2292,6 +2448,8 @@ width: 150px;
           // No open order yet: take the customer of the token seated here (if any).
           this.prefillSeatedGuest(id);
         }
+        // After a reset (e.g. a failed KOT) the party's customer is put back.
+        if (this.partyId) this.prefillPartyCustomer();
 
         this.stateService.setLoadingState(false);
         console.log(res, 'getOrderBy Table ');
@@ -2796,6 +2954,7 @@ width: 150px;
     // Prevent duplicate order creation
     orderDetail.customerid = this.selectedcustomerid || 0;
     orderDetail.waiterid = this.selectedwaiterid || 0;
+    orderDetail.timedate = new Date().toISOString(); // when the KOT is sent, not when the first item was added
     orderDetail.comments = this.inputComment;
     return this.query.setOrderList(orderDetail);
   }

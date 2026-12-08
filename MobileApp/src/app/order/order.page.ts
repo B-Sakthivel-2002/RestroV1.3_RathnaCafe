@@ -62,6 +62,12 @@ export class OrderPage implements OnInit {
   readonly party = signal<any>(null);
   /** Seat the next items are served to; null = All. */
   readonly partySeatId = signal<number | null>(null);
+  /** Same colour as the party's seats on the seat board: its stage, red once it is being billed. */
+  readonly partyColour = computed(() => {
+    const p = this.party();
+    if (p?.status !== 'open') return 'var(--ion-color-danger)';
+    return `var(--seat-${['ordered', 'ready', 'served'].includes(p.stage) ? p.stage : 'seated'})`;
+  });
   readonly quickNotes = signal<string[]>([]);
   private pinAfterKot = true;
   /** New item whose note chips are open (one at a time). */
@@ -290,9 +296,29 @@ export class OrderPage implements OnInit {
         this.tableName.set(p.partycode + (p.tables ? ' · ' + p.tables : ''));
         const seat = this.partySeatId();
         if (seat && !(p.seats || []).some((s: any) => s.seatid === seat)) this.partySeatId.set(null);
+        this.prefillPartyCustomer(p, r.data.customer);
       },
       error: err => this.ui.toast(apiError(err, 'Could not load the party'), 'error'),
     });
+  }
+
+  // The name / phone given on the seat board (or by the waitlist token) start the order. Once only,
+  // so a customer cleared here does not come back on the next refresh.
+  private partyCustomerFilled = false;
+  private prefillPartyCustomer(p: any, customer: any): void {
+    if (this.partyCustomerFilled) return;
+    this.partyCustomerFilled = true;
+    // The orders may have set the same customer already, without the phone number.
+    const same = !!customer && this.customerId === customer.customerid && !this.customerPhone;
+    if (!same && (this.customerId || this.customerName.trim() || this.customerPhone)) return;
+    if (customer) {
+      this.applyCustomer(customer);
+    } else if (p.customername || p.phone) {
+      this.customerName = p.customername || '';
+      this.customerPhone = p.phone || '';
+      this.onPhoneChange(this.customerPhone);
+    }
+    this.cdr.markForCheck();
   }
 
   loadOrders(silent = false): void {

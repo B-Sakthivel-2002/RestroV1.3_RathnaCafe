@@ -98,7 +98,7 @@ import { TooltipModule } from 'ngx-bootstrap/tooltip';
                             <div class="sb-cnt">
                               <div>
                                  <span class="spl-tt">Date: {{bl.businessdate | date :'dd-MM-YYYY'}} </span>
-                                 <span class="spl-tt">Duration: <span class="bl-hgt">{{getTimeAgo(bl.businessdate)}}</span> </span>
+                                 <span class="spl-tt">Duration: <span class="bl-hgt">{{getTimeAgo(bl.timedate)}}</span> </span>
                                 
                               </div>
                               <div>
@@ -151,17 +151,17 @@ import { TooltipModule } from 'ngx-bootstrap/tooltip';
                             </div>
                             <div class="rgt">
                                 {{ ls.qty }}
-                               @if (ls.kotStatus === 'readytoserve' && isCaptain) {
+                                @if (ls.kotStatus === 'readytoserve' && isCaptain) {
                                   <button
                                     class="btn btn-warning btn-sm" title="Picked up"
-                                    (click)="onClickServe(bindex, localInd, 'pickup')">
+                                    [disabled]="inputStatus === 'approved'" (click)="onClickServe(bindex, localInd, 'pickup')">
                                     <i class="pi pi-crown"></i>
                                   </button>
                                 }
                                 @else if (!ls.kotStatus  &&  !isCaptain) {
                                   <button
                                     class="btn btn-primary btn-sm"
-                                    (click)="onClickServe(bindex, localInd, 'serve')">
+                                    [disabled]="inputStatus === 'approved'" (click)="onClickServe(bindex, localInd, 'serve')">
                                     <i class="pi pi-verified"></i>
                                   </button>
                                 }

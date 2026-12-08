@@ -253,6 +253,11 @@ public class DineinController : ControllerBase
         var seatNames = await _context.Seats.AsNoTracking().Where(s => lineSeatIds.Contains(s.Seatid)).ToDictionaryAsync(s => s.Seatid, s => s.Seatname);
         var reasons = await _context.CancelReasons.AsNoTracking().Where(r => r.Branchid == tenant.BranchId).ToDictionaryAsync(r => r.Cancelreasonid, r => r.Reasonname);
 
+        // Customer for the order screen: the one on the latest KOT, else the one given when the party was created.
+        int? customerId = orders.LastOrDefault(o => o.Customerid is > 0)?.Customerid ?? party.Customerid;
+        var customer = customerId == null ? null
+            : await _context.Customers.ForBranch(tenant, tenant.BranchId).AsNoTracking().FirstOrDefaultAsync(c => c.Customerid == customerId);
+
         var activeOrderIds = orders.Where(o => OpenStatuses.Contains(o.Status)).Select(o => o.Orderid).ToList();
         object? totals = activeOrderIds.Count == 0 ? null
             : (await _calc.CalculateForOrdersAsync(tenant.BranchId, activeOrderIds, null, null)).ToResponse();
@@ -263,6 +268,7 @@ public class DineinController : ControllerBase
             data = new
             {
                 party = card ?? new PartyCard { Partyid = party.Partyid, Partycode = party.Partycode, Status = party.Status, People = party.People, Colour = party.Colour },
+                customer,
                 party.Notes,
                 orders = orders.Select(o => new
                 {
@@ -363,8 +369,63 @@ public class DineinController : ControllerBase
             await _context.SaveChangesAsync();
             return Error("A seat was just taken by another party. Refresh and try again.");
         }
+        // After the seats are safe, so a lost seat race does not leave a customer behind.
+        await LinkCustomerAsync(party, tenant);
         await _seating.SeatsChangedAsync(party.Branchid, tenant.UserId);
         return Ok(new { status = "Success", message = $"{code} seated ({seats.Count})", data = new { party.Partyid, party.Partycode, party.Colour } });
+    }
+
+    // Name in the customer master when only a phone number was given.
+    private const string UnnamedCustomer = "Guest";
+    private const int CustomerPhoneLength = 15;
+
+    // The name / phone typed on the seat board belong to a customer of the master: the one picked,
+    // else the one with this phone number, else a new one. The party then carries the stored name and phone.
+    private async Task LinkCustomerAsync(Party party, TenantInfo tenant)
+    {
+        string? name = party.Customername, phone = party.Phone;
+        if (phone?.Length > CustomerPhoneLength)
+            phone = Trim(PhoneMatch.Digits(phone), CustomerPhoneLength);
+        bool fullPhone = PhoneMatch.Digits(phone).Length >= PhoneMatch.MinDigits;
+
+        var customers = _context.Customers.ForBranch(tenant, tenant.BranchId);
+        Customer? customer = party.Customerid is int id ? await customers.FirstOrDefaultAsync(c => c.Customerid == id) : null;
+        if (customer == null || string.IsNullOrWhiteSpace(customer.Contactnumber))
+        {
+            var samePhone = await PhoneMatch.FindAsync(customers, phone);
+            if (customer == null && samePhone.Count > 0)
+            {
+                int match = (samePhone.FirstOrDefault(c => string.Equals(c.Name?.Trim(), name, StringComparison.OrdinalIgnoreCase)) ?? samePhone[0]).Customerid;
+                customer = await customers.FirstAsync(c => c.Customerid == match);
+            }
+            else if (customer != null && fullPhone && samePhone.Count == 0)
+                customer.Contactnumber = phone;
+        }
+        if (customer == null && (name != null || fullPhone))
+        {
+            customer = new Customer
+            {
+                Name = name ?? UnnamedCustomer,
+                Contactnumber = phone,
+                Email = "",
+                Address = "",
+                Branchid = party.Branchid,
+                Outletid = party.Outletid
+            };
+            _context.Customers.Add(customer);
+        }
+        // Saved earlier with a phone number only: the name is known now.
+        else if (customer != null && name != null && (string.IsNullOrWhiteSpace(customer.Name) || customer.Name == UnnamedCustomer))
+            customer.Name = name;
+        await _context.SaveChangesAsync();
+
+        party.Customerid = customer?.Customerid;
+        if (customer != null)
+        {
+            party.Customername = Trim(customer.Name, 100);
+            party.Phone = Trim(customer.Contactnumber, 20) ?? party.Phone;
+        }
+        await _context.SaveChangesAsync();
     }
 
     public class UpdatePartyRequest

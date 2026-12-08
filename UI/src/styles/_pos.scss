@@ -208,6 +208,15 @@
 }
 
 /* ---------- bill panel ---------- */
+// Low header and footer, so the ordered items get the height.
+.order-content .rgt .container-bill .order-list.grey-bg .ls{ padding-top: 6px; padding-bottom: 6px; }
+.order-content .rgt .container-bill .order-list .ls.hd{ padding-top: 4px; padding-bottom: 4px; }
+.order-content .rgt .container-bill .order-list .ls.hd h2,
+.order-content .rgt .container-bill .order-list .ls.hd p{ padding: 0; }
+.order-content .rgt .container-bill .price-tag .ls .pr-lft{ padding-top: 4px; padding-bottom: 4px; }
+.order-content .rgt .container-bill .price-tag .ls .pr-lft h4{ line-height: 1.2; }
+.order-content .rgt .container-bill .price-tag .ls .pr-lft h4 .spl{ margin-top: 0; }
+.order-content .rgt .container-bill .btn-bg{ padding-top: 5px; padding-bottom: 5px; }
 .order-content .rgt .container-bill .order-list .ls p .btn-sm{
   width: 28px;
   height: 28px;
@@ -223,7 +232,8 @@
 }
 .order-content .rgt .container-bill .price-tag .ls .pr-lft h4:last-child .spl{
   font-family: var(--rp-font-heading);
-  font-size: 26px;
+  font-size: 22px;
+  line-height: 1.1;
   letter-spacing: -0.02em;
 }
 .order-content .rgt .container-bill .btn-bg .col-md-12{
@@ -232,7 +242,7 @@
   align-items: center;
   gap: 8px;
 }
-.order-content .rgt .container-bill .btn-bg .btn{ margin: 0; min-height: 44px; padding-left: 18px; padding-right: 18px; }
+.order-content .rgt .container-bill .btn-bg .btn{ margin: 0; min-height: 38px; padding-left: 18px; padding-right: 18px; }
 .order-content .rgt .container-bill .btn-bg .btn-link{ min-height: 0; padding: 0 4px; }
 .order-content .rgt .container-bill .btn-bg .pos-pay{
   --bs-btn-bg: var(--rp-success);
@@ -259,5 +269,5 @@
 :root[data-density="compact"]{
   .order-content .lft .mn-ls-vw .ls-vw .ls-vw-ic{ height: 42px; font-size: 17px; }
   .order-content .lft .mn-ls-vw{ gap: 10px; }
-  .order-content .rgt .container-bill .btn-bg .btn{ min-height: 40px; }
+  .order-content .rgt .container-bill .btn-bg .btn{ min-height: 36px; }
 }

@@ -26,7 +26,7 @@ export class DineinService {
   board(all = false): Observable<any> { return this.http.get(this.api + 'Dinein/Board', { params: { all } }); }
   parties(mine = false): Observable<any> { return this.http.get(this.api + 'Dinein/Parties', { params: { mine } }); }
   party(id: number): Observable<any> { return this.http.get(this.api + 'Dinein/Parties/' + id); }
-  createParty(body: { seatIds: number[]; customerName?: string; phone?: string; notes?: string }): Observable<any> {
+  createParty(body: { seatIds: number[]; customerId?: number; customerName?: string; phone?: string; notes?: string }): Observable<any> {
     return this.http.post(this.api + 'Dinein/Parties', body);
   }
   updateParty(id: number, body: any): Observable<any> { return this.http.post(this.api + `Dinein/Parties/${id}/Update`, body); }

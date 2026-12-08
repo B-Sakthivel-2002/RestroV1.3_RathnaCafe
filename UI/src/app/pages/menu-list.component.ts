@@ -33,7 +33,6 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
                     <thead>
                       <tr>                        
                         <th scope="col">Id</th>
-                        <th scope="col">Category Id</th> 
                         <th scope="col">Category Name</th>
                         <th scope="col">Kitchen</th>
                         <th scope="col">Menu Name</th>     
@@ -52,7 +51,6 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
                       <tr>
                        
                           <td>{{fs.itemid}}</td>
-                          <td>{{fs.categoryid}}</td>
                           <td>{{fs.categoryname}}</td>
                           <td [class.text-danger]="!fs.kitchenname">{{fs.kitchenname || 'Not set'}}</td>
                           <td>{{fs.itemname}}</td>
@@ -126,14 +124,14 @@ import { BranchNamePipe } from '../shared/pipes/branch-name.pipe';
               </div>
 
               <div class="col-md-4">
-                <label for="categoryid" name="categoryid" class="col-form-label">Category Id</label>
-                <select formControlName="categoryid" >
+                <label for="categoryid" name="categoryid" class="col-form-label">Category</label>
+                <select id="categoryid" class="form-select" formControlName="categoryid">
                   @for(cs of categoriesForBranch(); track cs.categoryid){
                    <option [value]="cs.categoryid">{{cs.categoryname}}</option>
                   }
                   </select>                
                 <div *ngIf="menuForm.get('categoryid')?.invalid && menuForm.get('categoryid')?.touched">
-                  <small class="text-danger">category id required.</small>
+                  <small class="text-danger">Category is required.</small>
                 </div>
               </div>
 

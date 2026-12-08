@@ -113,6 +113,8 @@ export class QueryService {
 
   // ---- customers
   getCustomersByPhone(phone: string): Observable<any> { return this.get('Customers/ByPhone', { phone }); }
+  /** Customers of the caller's branch. */
+  getCustomers(): Observable<any> { return this.get('Customers', {}); }
   addCustomer(customer: any): Observable<any> { return this.post('Customers', customer); }
 
   // ---- dine-in seat + party flow (web: Dine in seat board, party order screen)
@@ -122,8 +124,8 @@ export class QueryService {
   getParty(partyId: number): Observable<any> { return this.get(`Dinein/Parties/${partyId}`); }
   /** A party's open orders, same shape as GetOrderByTable. */
   getPartyOrders(partyId: number): Observable<any> { return this.get('Orders/GetOrderByTable', { tableID: 0, partyId }); }
-  createParty(seatIds: number[], customerName?: string, phone?: string): Observable<any> {
-    return this.post('Dinein/Parties', { seatIds, customerName, phone });
+  createParty(seatIds: number[], customerName?: string, phone?: string, customerId?: number): Observable<any> {
+    return this.post('Dinein/Parties', { seatIds, customerName, phone, customerId });
   }
   addSeats(partyId: number, seatIds: number[]): Observable<any> { return this.post(`Dinein/Parties/${partyId}/AddSeats`, { seatIds }); }
   moveSeat(partyId: number, fromSeatId: number, toSeatId: number): Observable<any> {
