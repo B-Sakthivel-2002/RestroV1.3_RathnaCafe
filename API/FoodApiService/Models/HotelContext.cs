@@ -49,6 +49,7 @@ public class HotelContext : DbContext
     public virtual DbSet<Quotation> Quotations { get; set; }
     public virtual DbSet<QuotationOrder> QuotationOrders { get; set; }
     public virtual DbSet<DineinAudit> DineinAudits { get; set; }
+    public virtual DbSet<ActivityLog> ActivityLogs { get; set; }
 
     public HotelContext()
     {
@@ -595,6 +596,7 @@ public class HotelContext : DbContext
         MapLowerCase<Quotation>(modelBuilder, "quotation", "Quotationid");
         MapLowerCase<QuotationOrder>(modelBuilder, "quotation_order", "Quotationorderid");
         MapLowerCase<DineinAudit>(modelBuilder, "dinein_audit", "Auditid");
+        MapLowerCase<ActivityLog>(modelBuilder, "activity_log", "Logid");
     }
 
     private static void MapLowerCase<T>(ModelBuilder modelBuilder, string table, string key) where T : class

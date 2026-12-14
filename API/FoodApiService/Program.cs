@@ -34,9 +34,12 @@ builder.Services.AddControllers()
 
 var connectionString = builder.Configuration.GetConnectionString("SSConnectionString");
 // Pooled contexts: no new DbContext set-up per request when many devices order at once.
-builder.Services.AddDbContextPool<HotelContext>(options =>
+// The activity log (who edited / cancelled / deleted what, from which page) is written on every save.
+builder.Services.AddSingleton<ActivityLogInterceptor>();
+builder.Services.AddDbContextPool<HotelContext>((sp, options) =>
     options.UseNpgsql(connectionString, npgsqlOptions =>
-        npgsqlOptions.MigrationsAssembly(null)), poolSize: 256);
+        npgsqlOptions.MigrationsAssembly(null))
+        .AddInterceptors(sp.GetRequiredService<ActivityLogInterceptor>()), poolSize: 256);
 
 // IIS starts with few worker threads and adds them slowly; a burst of orders should not have to wait for them.
 ThreadPool.GetMinThreads(out int minWorker, out int minIo);
@@ -159,6 +162,8 @@ using (var scope = app.Services.CreateScope())
 {
     // branch_session ("Log out all devices") on a database made before it existed.
     await SessionRevocation.EnsureTableAsync(scope.ServiceProvider.GetRequiredService<HotelContext>());
+    // activity_log on a database made before it existed.
+    await ActivityLogInterceptor.EnsureTableAsync(scope.ServiceProvider.GetRequiredService<HotelContext>());
     await PasswordSecurity.HashStoredPasswordsAsync(
         scope.ServiceProvider.GetRequiredService<HotelContext>(),
         scope.ServiceProvider.GetRequiredService<ILogger<Program>>());

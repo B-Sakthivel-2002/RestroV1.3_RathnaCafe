@@ -79,6 +79,28 @@ CREATE TABLE IF NOT EXISTS branch_session (
     revokedby integer
 );
 
+-- Activity log: every edit / cancel / delete of bills, orders, order items and cash, and every add / edit /
+-- delete of a master, with the user, the page and the old / new values (changes: JSON). Written by the API
+-- (ActivityLogInterceptor), shown in Reports > Activity Log. Not synced.
+CREATE TABLE IF NOT EXISTS activity_log (
+    logid      bigserial PRIMARY KEY,
+    createdat  timestamp without time zone NOT NULL,
+    userid     integer,
+    username   varchar(100),
+    role       varchar(50),
+    page       varchar(200),
+    endpoint   varchar(300),
+    area       varchar(20) NOT NULL,
+    module     varchar(50) NOT NULL,
+    action     varchar(50) NOT NULL,
+    recordid   varchar(50),
+    recordname varchar(200),
+    changes    text,
+    branchid   integer,
+    outletid   integer
+);
+CREATE INDEX IF NOT EXISTS ix_activity_log_branch ON activity_log (branchid, createdat DESC);
+
 -- Kitchens of a branch, each with its own KOT printer (Windows printer name as installed on the
 -- API computer, e.g. "EPSON TM-T82" or a shared one "\\KITCHEN-PC\EPSON").
 CREATE TABLE IF NOT EXISTS kitchen (

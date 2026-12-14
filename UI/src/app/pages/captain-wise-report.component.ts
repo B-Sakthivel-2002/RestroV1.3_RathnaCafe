@@ -39,6 +39,15 @@ import { finalize, map } from 'rxjs';
                   [(ngModel)]="post.toDate"
                 />
               </div>
+              <div class="dt-bg">
+                <label class="ssb-tt">Captain</label>
+                <select class="form-control" [(ngModel)]="captainFilter">
+                  <option value="">All</option>
+                  @for (name of captainNames; track name) {
+                    <option [value]="name">{{ name }}</option>
+                  }
+                </select>
+              </div>
 
               <button (click)="getByDate()" class="btn btn-primary">
                 Submit
@@ -60,7 +69,7 @@ import { finalize, map } from 'rxjs';
               </tr>
             </thead>
             <tbody>
-              @for (item of reportList; track item.id) {
+              @for (item of filteredList; track item.captainId) {
                 <tr>
                   <td>{{item.captainId}}</td>
                   <td>{{item.captainName}}</td>
@@ -89,6 +98,16 @@ export class CaptainWiseReportComponent implements OnInit {
 
   $reportList: any;
   reportList: any[] = [];
+  captainFilter = '';
+
+  // Captains in the loaded report, for the Captain dropdown.
+  get captainNames(): string[] {
+    return [...new Set(this.reportList.map(r => r.captainName).filter(n => !!n))].sort();
+  }
+
+  get filteredList(): any[] {
+    return this.captainFilter ? this.reportList.filter(r => r.captainName === this.captainFilter) : this.reportList;
+  }
 
   constructor(
     private query: QueryService,
@@ -135,6 +154,7 @@ export class CaptainWiseReportComponent implements OnInit {
       .subscribe({
         next: (res: any) => {
           this.reportList = res.data || [];
+          if (this.captainFilter && !this.captainNames.includes(this.captainFilter)) this.captainFilter = '';
         },
       });
   }

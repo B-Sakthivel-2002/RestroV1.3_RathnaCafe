@@ -1279,10 +1279,13 @@ h1, h2, h3, h4, h5, h6{ color: inherit; font-family: var(--rp-font-heading); }
   }
 }
 .order-content .lft .mn-ls-vw{
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-content: flex-start;
+  overflow-y: auto;
   width: 100%;
   padding: 0;
 }
@@ -1293,7 +1296,7 @@ h1, h2, h3, h4, h5, h6{ color: inherit; font-family: var(--rp-font-heading); }
   align-items: flex-start;
   position: relative;
   width: 175px;
-  min-height: 86px;
+  min-height: 132px;
   margin: 0 20px 15px 0;
   padding: 12px 14px;
   cursor: pointer;
@@ -1361,6 +1364,7 @@ h1, h2, h3, h4, h5, h6{ color: inherit; font-family: var(--rp-font-heading); }
   display: flex;
   flex-direction: column;
   background: var(--rp-surface);
+  
 }
 .container-bill .order-list.grey-bg{
   background: var(--rp-surface-alt);

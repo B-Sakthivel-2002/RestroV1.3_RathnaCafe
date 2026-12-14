@@ -78,6 +78,10 @@ public class WorkPeriodController : Controller
         if (_context.Workperiods.Where(p => p.Branchid == branchid).Any(w => w.Status == "open"))
             return BadRequest(new { status = "Error", message = "A work period is already open", data = (object)null });
 
+        var unsettledOnOpen = await UnsettledBillsMessageAsync(branchid, "opening");
+        if (unsettledOnOpen != null)
+            return BadRequest(new { status = "Error", message = unsettledOnOpen, data = (object)null });
+
         var wp = new Workperiod
         {
             Date = DateOnly.FromDateTime(DateTime.Now),
@@ -109,6 +113,10 @@ public class WorkPeriodController : Controller
         if (reopened != null)
             return BadRequest(new { status = "Error", message = $"Bill {reopened} is open for editing. Settle or cancel it before closing the work period.", data = (object)null });
 
+        var unsettled = await UnsettledBillsMessageAsync(wp.Branchid, "closing");
+        if (unsettled != null)
+            return BadRequest(new { status = "Error", message = unsettled, data = (object)null });
+
         // Pending orders of this work period's branch only.
         if (await _context.Orders.CountAsync(o => o.Timedate >= wp.Openedat && o.Branchid == wp.Branchid && o.Status == "submitted") > 0)
             return BadRequest(new { status = "Error", message = "You can't close the period while an order is pending", data = (object)null });
@@ -119,5 +127,17 @@ public class WorkPeriodController : Controller
         _context.Workperiods.Update(wp);
         await _context.SaveChangesAsync();
         return Ok(new { status = "Success", message = "Work period closed successfully", data = wp });
+    }
+
+    // Bills printed but not settled yet (no payment / complimentary) block opening and closing the work period.
+    private async Task<string?> UnsettledBillsMessageAsync(int? branchId, string action)
+    {
+        var numbers = await _context.Billheaders.AsNoTracking()
+            .Where(b => b.Branchid == branchId && b.Lifecyclestatus == BillLifecycle.Printed)
+            .OrderBy(b => b.Billid).Select(b => b.Billnumber).ToListAsync();
+        if (numbers.Count == 0)
+            return null;
+        string list = string.Join(", ", numbers.Take(10)) + (numbers.Count > 10 ? $" and {numbers.Count - 10} more" : "");
+        return $"{numbers.Count} bill(s) not settled yet: {list}. Settle them before {action} the work period.";
     }
 }

@@ -32,6 +32,11 @@ public class CashController : ControllerBase
         _context = context;
         _tenant = tenant;
         _settings = configuration.GetSection("CashSettings").Get<CashSettings>() ?? new CashSettings();
+        // The settings binder appends the appsettings.json lists to the defaults above: keep each value once.
+        _settings.PaymentModes = _settings.PaymentModes.Where(m => !string.IsNullOrWhiteSpace(m))
+            .Select(m => m.Trim().ToLowerInvariant()).Distinct().ToArray();
+        _settings.ExpenseCategories = _settings.ExpenseCategories.Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public class DayRequest

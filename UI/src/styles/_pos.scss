@@ -11,7 +11,7 @@
   justify-content: flex-start;
   gap: 6px;
   padding: 8px;
-  min-height: 0;
+  min-height: 132px;
   border-radius: var(--rp-radius-lg);
 }
 .order-content .lft .mn-ls-vw .ls-vw:hover{ transform: translateY(-2px); }
@@ -35,6 +35,7 @@
     color-mix(in srgb, var(--tone) 12%, var(--rp-surface-solid));
 }
 .order-content .lft .mn-ls-vw .ls-vw h4{
+  flex-shrink: 0;
   margin: 0;
   min-height: 2.7em; // two lines, so prices line up across a row
   font-size: var(--rp-fs-sm);
@@ -44,6 +45,7 @@
   overflow: hidden;
 }
 .order-content .lft .mn-ls-vw .ls-vw .ls-vw-ft{
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -90,6 +92,7 @@
   box-shadow: 0 6px 20px color-mix(in srgb, var(--rp-primary) 18%, transparent);
 }
 .order-content .lft .mn-ls-vw .ls-vw .ls-vw-code{
+  flex-shrink: 0;
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -136,6 +139,7 @@
     min-height: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    grid-auto-rows: minmax(132px, auto);
     gap: 12px;
     align-content: start;
     overflow-y: auto;

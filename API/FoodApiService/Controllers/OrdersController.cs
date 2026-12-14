@@ -463,9 +463,13 @@ public class OrdersController : ControllerBase
         if (order == null)
             return NotFound(new { status = "Error", message = "order not found" });
 
+        bool wasCancelled = order.Status == "cancelled";
         order.Status = "cancelled";
         order.ComplimentaryF = cancel.ComplimentaryF;
         order.Remarks = cancel.Remarks;
+        if (!wasCancelled)
+            _dinein.Audit(DineinEvents.OrderCancelled, order.Branchid, order.Outletid, tenant.UserId, partyId: order.Partyid,
+                tableId: order.Tableid, orderId: order.Orderid, notes: cancel.Remarks);
         await _context.SaveChangesAsync();
         await _seating.ReleaseIfFreeAsync(new[] { order.Tableid }, tenant.UserId);
 
@@ -708,6 +712,7 @@ public class OrdersController : ControllerBase
             o.Totalprice, o.Billingid, o.Ordertypeid, o.Status, o.Comments, o.Businessdate,
             branch = _context.Branches.Where(i => i.Branchid == o.Branchid).Select(i => i.Branchname).FirstOrDefault(),
             ordertype = _context.Ordertypes.Where(i => i.Ordertypeid == o.Ordertypeid).Select(i => i.Ordertypename).FirstOrDefault(),
+            billnumber = _context.Billheaders.Where(b => b.Billid == o.Billingid).Select(b => b.Billnumber).FirstOrDefault(),
             Orderdetail = o.Orderdetails.Select(od => new
             {
                 od.Orderdetailid, od.Orderid, od.Itemid, od.Qty, od.Price, od.KOTStatus,

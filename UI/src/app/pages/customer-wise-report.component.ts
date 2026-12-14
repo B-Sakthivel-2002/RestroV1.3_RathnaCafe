@@ -56,25 +56,32 @@ import { finalize, map } from 'rxjs';
           <table class="table custom-table" id="billSummaryTable">
             <thead>
               <tr>
-                <th>Id</th>
+                <th>Customer Id</th>
                 <th>Customer Name</th>
                 <th>Phone</th>
-                <th>Bill Count</th>
+                <th title="Bills of this customer in the period (cancelled bills left out)">Bill Count</th>
+                <th>Last Bill Date</th>
                 <th>Total Amount</th>
                 <th>Paid Amount</th>
                 <th>Unpaid Amount</th>
               </tr>
             </thead>
             <tbody>
-              @for (item of reportList; track item.id) {
+              @for (item of reportList; track item.customerId) {
                 <tr>
-                  <td>{{item.customerId}}</td>
-                  <td>{{item.customerName}}</td>
-                  <td>{{item.phone}}</td>
+                  <td>{{ item.customerId || '-' }}</td>
+                  <td>{{ item.customerId ? (item.customerName || '-') : 'Walk-in (no customer)' }}</td>
+                  <td>{{ item.phone || '-' }}</td>
                   <td>{{item.billCount}}</td>
+                  <td>{{ item.lastBillDate | date: 'dd-MM-yyyy' }}</td>
                   <td>{{item.totalAmount}}</td>
                   <td>{{item.paidAmount}}</td>
-                  <td>{{item.unpaidAmount}}</td>
+                  <td>
+                    {{item.unpaidAmount}}
+                    @if (item.unpaidAmount > 0 && item.unpaidReason) {
+                      <div class="text-muted small">{{ item.unpaidReason }}</div>
+                    }
+                  </td>
                 </tr>
                 <!-- {{ item | json }} -->
               } @empty {

@@ -106,9 +106,6 @@ import { ManagerApproval, ManagerPinComponent, complimentaryPinRequired } from '
               <td>{{ b.lifecyclestatus }}</td>
               <td class="r">
                 @if (b.lifecyclestatus === 'printed') { <button type="button" class="btn btn-primary btn-sm" (click)="startSettle(b)">Settle</button> }
-                @if (b.lifecyclestatus === 'finalized' || b.lifecyclestatus === 'complementary') {
-                  <button type="button" class="btn btn-outline-secondary btn-sm" (click)="startModeChange(b)">Change mode</button>
-                }
                 <button type="button" class="btn btn-link btn-sm" (click)="reprintBill(b)">Reprint</button>
               </td>
             </tr>

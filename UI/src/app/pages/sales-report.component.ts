@@ -189,25 +189,6 @@ export interface itemWiseOrder {
                               <td>{{bl.totalWithTax | number:'1.2-2'}}</td>
                             </tr> -->
                   }
-
-                  @if (itemWiseOrders && itemWiseOrders.length != 0) {
-                    <div class="grd-cnt">
-                      <span>Item Wise Report</span>
-                      <!-- <h2>1000</h2> -->
-                      <div class="sm-cnt cs-column cs-auto-scroll">
-                        @for (item of itemWiseOrders; track item.itemid) {
-                          <div class="menuListReport">
-                            <span class="sb-tt"
-                              >{{ item.itemName }}
-                              <b class="badge">{{ item.qty }}</b></span
-                            >
-                            <!-- <h4 class="mn-tt"></h4>
-                                <h4 class="mn-tt">{{item.amount | number:'1.2-2'}}</h4> -->
-                          </div>
-                        }
-                      </div>
-                    </div>
-                  }
                 </div>
               </div>
             </div>
@@ -286,7 +267,7 @@ export interface itemWiseOrder {
                 <li>
                   <!-- Summary + item-wise of the selected period to the owner's WhatsApp (numbers in API config). -->
                   <button class="btn btn-outline-success ms-2" [disabled]="sendingOwnerReport" (click)="sendOwnerReport()" title="Send this period's sales report to the owner on WhatsApp">
-                    <i class="pi pi-whatsapp"></i> {{ sendingOwnerReport ? 'Sending...' : 'Send to owner' }}
+                    <i class="pi pi-whatsapp"></i> {{ sendingOwnerReport ? 'Opening...' : 'Send to owner' }}
                   </button>
                 </li>
               </ul>
@@ -317,16 +298,6 @@ export interface itemWiseOrder {
                           value=""
                           class="form-control"
                           [(ngModel)]="billFilter.billnumber"
-                          (ngModelChange)="billFilterList()"
-                        />
-                      </div>
-                      <div class="ls">
-                        <label>Total Amount</label>
-                        <input
-                          type="text"
-                          value=""
-                          class="form-control"
-                          [(ngModel)]="billFilter.totalAmount"
                           (ngModelChange)="billFilterList()"
                         />
                       </div>
@@ -366,16 +337,10 @@ export interface itemWiseOrder {
                           <th>Bill Id</th>
                           <th>Bill Number</th>
                           <th>Business Date</th>
-                          <th>Sub Total Amount</th>
-                          <th>Tax</th>
-                          <th>Discount</th>
-                          <th>Extra Charges</th>
                           <th>Total Amount</th>
                           <th>Bill Status</th>
                           <th>Payment Status</th>
                           <th>Order Type</th>
-                          <th>Order Ids</th>
-                          <th>Branch</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -411,7 +376,7 @@ export interface itemWiseOrder {
                               </button>
 
                               <button
-                                class="btn btn-outline-primary" title="Edit bill: open its orders again to change items"
+                                class="btn btn-outline-primary" title="Edit bill: change its items"
                                 *ngIf="bl.canedit"
                                 (click)="openBillChange(billChangeTemplate, bl, 'edit')"
                               >
@@ -438,25 +403,32 @@ export interface itemWiseOrder {
                               >
                                 <i class="pi pi-list-check"></i>
                               </button>
+
+                              <button
+                                class="btn btn-outline-secondary" title="More info"
+                                (click)="
+                                  openModal(
+                                    billInfoTemplate,
+                                    blIndex,
+                                    'billInfo'
+                                  )
+                                "
+                              >
+                                <i class="pi pi-info-circle"></i>
+                              </button>
                               </div>
                             </td>
                             <td>{{ bl.billid }}</td>
                             <td>{{ bl.billnumber }}</td>
                             <td>{{ bl.businessdate | date: 'dd-MM-yyyy' }}</td>
-                            <td>{{ bl.subtotal }}</td>
-                            <td>{{ bl.tax }}</td>
-                            <td>{{ bl.discount }}</td>
-                            <td>{{ bl.extraamount }}</td>
                             <td>{{ bl.totalamount }}</td>
                             <td class="txt-camel" [title]="billAuditText(bl)">{{ bl.lifecyclestatus }}</td>
                             <td>{{ bl.status }}</td>
                             <td>{{ bl.orders[0].orderType }}</td>
-                            <td>{{ getOrderIds(bl.orders) }}</td>
-                            <td>{{ bl.branch }}</td>
                           </tr>
                         } @empty {
                           <tr>
-                            <td colspan="14" class="text-center">
+                            <td colspan="8" class="text-center">
                               No data found
                             </td>
                           </tr>
@@ -732,20 +704,98 @@ export interface itemWiseOrder {
         <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="billChangeModalRef?.hide()"></button>
       </div>
       <div class="modal-body">
-        <p class="mb-2">
-          {{ billChange.mode === 'edit'
-            ? 'The orders of this bill open again on their table so items can be added, changed or removed. Settle it again to finish; the bill number stays the same.'
-            : 'The bill and its orders are cancelled and left out of every sales total. This cannot be undone.' }}
-        </p>
+        @if (billChange.mode === 'edit' && billChange.loading) {
+          <p class="mb-2 text-muted">Loading the items of this bill...</p>
+        } @else if (billChange.mode === 'edit' && billChange.party) {
+          <p class="mb-2">Change quantities, remove or add items. Seats and table are not touched. Tax, discount and extra charges are worked out again; the bill keeps its number and payment mode.</p>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-2">
+              <thead><tr><th>Item</th><th>Order</th><th class="text-end">Price</th><th style="width:150px">Qty</th><th class="text-end">Amount</th><th></th></tr></thead>
+              <tbody>
+                @for (l of billChange.lines; track l.orderdetailid) {
+                  <tr [class.text-muted]="!l.newQty">
+                    <td [class.text-decoration-line-through]="!l.newQty">{{ l.item }}@if (l.seat) { <small class="text-muted"> · {{ l.seat }}</small> }</td>
+                    <td>{{ l.ordernumber }}</td>
+                    <td class="text-end">{{ l.price | number:'1.2-2' }}</td>
+                    <td>
+                      <div class="input-group input-group-sm">
+                        <button class="btn btn-outline-secondary" type="button" (click)="stepQty(l, -1)">-</button>
+                        <input type="number" class="form-control text-center" min="0" max="999" [(ngModel)]="l.newQty">
+                        <button class="btn btn-outline-secondary" type="button" (click)="stepQty(l, 1)">+</button>
+                      </div>
+                      @if (l.newQty !== l.qty) { <small class="text-muted">was {{ l.qty }}</small> }
+                    </td>
+                    <td class="text-end">{{ l.price * (l.newQty || 0) | number:'1.2-2' }}</td>
+                    <td><button class="btn btn-sm btn-link text-danger" type="button" title="Remove" (click)="l.newQty = 0"><i class="pi pi-trash"></i></button></td>
+                  </tr>
+                }
+                @for (a of billChange.adds; track $index) {
+                  <tr class="table-success">
+                    <td>{{ a.name }} <small class="text-muted">(new)</small></td>
+                    <td>-</td>
+                    <td class="text-end">{{ a.price | number:'1.2-2' }}</td>
+                    <td>
+                      <div class="input-group input-group-sm">
+                        <button class="btn btn-outline-secondary" type="button" (click)="stepQty(a, -1, 1)">-</button>
+                        <input type="number" class="form-control text-center" min="1" max="999" [(ngModel)]="a.newQty">
+                        <button class="btn btn-outline-secondary" type="button" (click)="stepQty(a, 1, 1)">+</button>
+                      </div>
+                    </td>
+                    <td class="text-end">{{ a.price * (a.newQty || 0) | number:'1.2-2' }}</td>
+                    <td><button class="btn btn-sm btn-link text-danger" type="button" title="Remove" (click)="billChange.adds.splice($index, 1)"><i class="pi pi-times"></i></button></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="d-flex gap-2 mb-2">
+            <select class="form-select form-select-sm" [(ngModel)]="billChange.addItemId">
+              <option [ngValue]="null">Add an item...</option>
+              @for (it of billChange.items; track it.itemid) { <option [ngValue]="it.itemid">{{ it.itemname }} ({{ it.price | number:'1.2-2' }})</option> }
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" [disabled]="!billChange.addItemId" (click)="addEditItem()">Add</button>
+          </div>
+          <div class="text-end mb-2">
+            Items total: <s class="text-muted">{{ editItemsTotal(false) | number:'1.2-2' }}</s> → <b>{{ editItemsTotal(true) | number:'1.2-2' }}</b>
+            <small class="text-muted">(before tax / discount; bill now {{ billChange.bill?.totalamount | number:'1.2-2' }})</small>
+          </div>
+        } @else {
+          <p class="mb-2">
+            {{ billChange.mode === 'edit'
+              ? 'The orders of this bill open again on their table so items can be added, changed or removed. Settle it again to finish; the bill number stays the same.'
+              : 'The bill and its orders are cancelled and left out of every sales total. This cannot be undone.' }}
+          </p>
+        }
         <label class="col-form-label required" for="billChangeReason">Reason</label>
         <textarea id="billChangeReason" class="form-control" rows="3" maxlength="250" [(ngModel)]="billChange.reason"></textarea>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn" [ngClass]="billChange.mode === 'edit' ? 'btn-primary' : 'btn-danger'"
-                [disabled]="!billChange.reason.trim() || billChange.busy" (click)="confirmBillChange()">
-          {{ billChange.mode === 'edit' ? 'Reopen for editing' : 'Cancel bill' }}
+                [disabled]="!billChange.reason.trim() || billChange.busy || billChange.loading" (click)="confirmBillChange()">
+          {{ billChange.mode === 'edit' ? (billChange.party ? 'Save changes' : 'Reopen for editing') : 'Cancel bill' }}
         </button>
         <button type="button" class="btn btn-secondary" (click)="billChangeModalRef?.hide()">Close</button>
+      </div>
+    </ng-template>
+
+    <ng-template #billInfoTemplate>
+      <div class="modal-header">
+        <h4 class="modal-title pull-left">
+          Bill Number: {{ pagedOrderList[selectedOrderId].billnumber }}
+        </h4>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="billInfoModalRef?.hide()"></button>
+      </div>
+      <div class="modal-body">
+        <table class="table custom-table table-bordered spl-table">
+          <tbody>
+            <tr><th>Sub Total Amount</th><td>{{ pagedOrderList[selectedOrderId].subtotal }}</td></tr>
+            <tr><th>Tax</th><td>{{ pagedOrderList[selectedOrderId].tax }}</td></tr>
+            <tr><th>Discount</th><td>{{ pagedOrderList[selectedOrderId].discount }}</td></tr>
+            <tr><th>Extra Charges</th><td>{{ pagedOrderList[selectedOrderId].extraamount }}</td></tr>
+            <tr><th>Order Ids</th><td>{{ getOrderIds(pagedOrderList[selectedOrderId].orders) }}</td></tr>
+            <tr><th>Branch</th><td>{{ pagedOrderList[selectedOrderId].branch }}</td></tr>
+          </tbody>
+        </table>
       </div>
     </ng-template>
 
@@ -1035,6 +1085,7 @@ orderlist: any;
   };
 
   orderFloorModalRef?: BsModalRef;
+  billInfoModalRef?: BsModalRef;
   @ViewChild('settleTemplate') settleTemplate!: TemplateRef<any>;
 
   billFilter: any = {
@@ -1189,17 +1240,88 @@ orderlist: any;
 
   // Cancel / edit (reopen) of a settled bill: the API decides when the buttons show (branch switches, open work period).
   billChangeModalRef?: BsModalRef;
-  billChange: { mode: 'edit' | 'cancel'; bill: any; reason: string; busy: boolean } = { mode: 'cancel', bill: null, reason: '', busy: false };
+  billChange: {
+    mode: 'edit' | 'cancel'; bill: any; reason: string; busy: boolean;
+    // Dine-in party bills: edited in place (lines, added items, menu to add from).
+    loading: boolean; party: boolean; lines: any[]; adds: any[]; items: any[]; addItemId: number | null;
+  } = this.emptyBillChange('cancel', null);
+
+  private emptyBillChange(mode: 'edit' | 'cancel', bill: any) {
+    return { mode, bill, reason: '', busy: false, loading: false, party: false, lines: [] as any[], adds: [] as any[], items: [] as any[], addItemId: null as number | null };
+  }
 
   openBillChange(template: TemplateRef<void>, bill: any, mode: 'edit' | 'cancel'): void {
-    this.billChange = { mode, bill, reason: '', busy: false };
-    this.billChangeModalRef = this.modalService.show(template);
+    this.billChange = this.emptyBillChange(mode, bill);
+    if (mode === 'edit') {
+      this.billChange.loading = true;
+      this.query.getBillEditLines(bill.billid).subscribe({
+        next: (res: any) => {
+          this.billChange.loading = false;
+          this.billChange.party = !!res?.partyBill;
+          this.billChange.bill = { ...bill, ...(res?.bill || {}) };
+          this.billChange.lines = (res?.lines || []).map((l: any) => ({ ...l, newQty: l.qty }));
+          this.billChange.items = res?.items || [];
+        },
+        // Not loaded: the reopen flow is offered (the API refuses it for party bills with a message).
+        error: () => { this.billChange.loading = false; }
+      });
+    }
+    this.billChangeModalRef = this.modalService.show(template, { class: mode === 'edit' ? 'modal-lg' : '' });
+  }
+
+  stepQty(line: any, step: number, min = 0): void {
+    line.newQty = Math.min(999, Math.max(min, (Number(line.newQty) || 0) + step));
+  }
+
+  addEditItem(): void {
+    const it = this.billChange.items.find((i: any) => i.itemid === this.billChange.addItemId);
+    if (!it) return;
+    const same = this.billChange.adds.find((a: any) => a.itemid === it.itemid);
+    if (same) this.stepQty(same, 1, 1);
+    else this.billChange.adds.push({ itemid: it.itemid, name: it.itemname, price: it.price, newQty: 1 });
+    this.billChange.addItemId = null;
+  }
+
+  // Item value of the bill before (false) or after (true) the edit.
+  editItemsTotal(after: boolean): number {
+    const lines = this.billChange.lines.reduce((s: number, l: any) => s + l.price * (after ? (Number(l.newQty) || 0) : l.qty), 0);
+    return after ? lines + this.billChange.adds.reduce((s: number, a: any) => s + a.price * (Number(a.newQty) || 0), 0) : lines;
+  }
+
+  private saveBillItems(): void {
+    const { bill } = this.billChange;
+    const lines = this.billChange.lines
+      .filter((l: any) => (Number(l.newQty) || 0) !== l.qty)
+      .map((l: any) => ({ orderdetailid: l.orderdetailid, qty: Number(l.newQty) || 0 }));
+    const add = this.billChange.adds
+      .filter((a: any) => (Number(a.newQty) || 0) > 0)
+      .map((a: any) => ({ itemid: a.itemid, qty: Number(a.newQty) }));
+    if (!lines.length && !add.length) {
+      this.alertService.showAlert('Edit bill', 'Nothing was changed');
+      return;
+    }
+    this.billChange.busy = true;
+    this.query.editSettledBillItems(bill.billid, { reason: this.billChange.reason.trim(), lines, add }).subscribe({
+      next: (res: any) => {
+        this.billChangeModalRef?.hide();
+        this.alertService.showAlert('Success', res?.message || 'Bill updated');
+        this.getOrderByDate();
+      },
+      error: (err: any) => {
+        this.billChange.busy = false;
+        this.alertService.showAlert('Error', err?.error?.message || 'Could not change the bill');
+      },
+    });
   }
 
   confirmBillChange(): void {
     const { mode, bill } = this.billChange;
     const reason = this.billChange.reason.trim();
     if (!reason || this.billChange.busy) return;
+    if (mode === 'edit' && this.billChange.party) {
+      this.saveBillItems();
+      return;
+    }
     this.billChange.busy = true;
     const request$ = mode === 'edit'
       ? this.query.reopenSettledBill(bill.billid, reason)
@@ -1235,11 +1357,15 @@ orderlist: any;
   openModal(
     template: TemplateRef<void>,
     blIndex: number,
-    templateType: 'orderView' | 'updateBill',
+    templateType: 'orderView' | 'updateBill' | 'billInfo',
   ): void {
     this.selectedOrderId = blIndex;
 
     switch (templateType) {
+      case 'billInfo':
+        this.billInfoModalRef = this.modalService.show(template);
+        break;
+
       case 'orderView':
         this.orderFloorModalRef = this.modalService.show(template);
         break;
@@ -1463,17 +1589,30 @@ orderlist: any;
 
 sendingOwnerReport = false;
 
-// Same period as the report on screen (From / To dates).
+// Same period as the report on screen (From / To dates): the Excel is downloaded and the owner's
+// WhatsApp chat opens in a new tab with the summary typed in; attach the Excel there and press Send.
 sendOwnerReport() {
+  // Opened now (on the click) so the browser does not block it as a popup.
+  const tab = window.open('', '_blank');
   this.sendingOwnerReport = true;
-  this.query.sendOwnerReport(this.post.fromDate, this.post.toDate).subscribe({
+  this.query.previewOwnerReport(this.post.fromDate, this.post.toDate).subscribe({
     next: (res: any) => {
       this.sendingOwnerReport = false;
-      this.alertService.showAlert(res?.status === 'Success' ? 'Sent' : 'Error !', res?.message || 'Done');
+      const owner = res?.data?.ownerNumbers?.[0];
+      if (!owner) {
+        tab?.close();
+        this.alertService.showAlert('Error !', 'No owner mobile number set (WhatsAppSettings:OwnerReport:OwnerNumbers in API appsettings.json)');
+        return;
+      }
+      this.exportToExcel();
+      const url = `https://wa.me/${owner}?text=${encodeURIComponent(res?.data?.text || '')}`;
+      if (tab) tab.location.href = url;
+      else window.open(url, '_blank');
     },
     error: (err: any) => {
       this.sendingOwnerReport = false;
-      this.alertService.showAlert('Error !', err?.error?.message || 'Could not send the report');
+      tab?.close();
+      this.alertService.showAlert('Error !', err?.error?.message || 'Could not prepare the report');
     },
   });
 }

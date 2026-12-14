@@ -33,6 +33,31 @@ public class DocumentNumberService
         return $"{docType}-{code.ToUpperInvariant()}-{bizdate:yyyyMMdd}-{value:D3}";
     }
 
+    // Bill numbers: <order type letter>-<ddMMyy>-<counter>, e.g. T-141226-01. Dine-in D, Takeaway T,
+    // Home delivery H, any other order type the first letter of its name (Express Stall E).
+    // Each letter has its own counter per branch and business day (2 digits, more when past 99).
+    public async Task<string> NextBillNumberAsync(int branchId, DateTime businessDate, int? orderTypeId)
+    {
+        var bizdate = DateOnly.FromDateTime(businessDate);
+        string letter = orderTypeId switch
+        {
+            1 => "D",
+            2 => "T",
+            3 => "H",
+            _ => await OrderTypeLetterAsync(orderTypeId)
+        };
+        int value = await NextValueAsync(Bill + "-" + letter, branchId, bizdate);
+        return $"{letter}-{bizdate:ddMMyy}-{value:D2}";
+    }
+
+    private async Task<string> OrderTypeLetterAsync(int? orderTypeId)
+    {
+        string? name = orderTypeId == null ? null : await _context.Ordertypes.AsNoTracking()
+            .Where(o => o.Ordertypeid == orderTypeId).Select(o => o.Ordertypename).FirstOrDefaultAsync();
+        var first = name?.Trim().FirstOrDefault(char.IsLetter);
+        return first is char c && c != default ? char.ToUpperInvariant(c).ToString() : "B";
+    }
+
     // The next counter value (1, 2, ...) for the branch, document type and business day.
     public async Task<int> NextValueAsync(string docType, int branchId, DateOnly bizdate)
     {

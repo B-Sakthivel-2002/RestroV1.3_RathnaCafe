@@ -932,17 +932,83 @@ public class DineinController : ControllerBase
             billnumber = _context.Billheaders.Where(b => b.Billid == x.o.Billingid && x.o.Billingid > 0).Select(b => b.Billnumber).FirstOrDefault()
         }).Take(5000).ToListAsync();
 
+        var data = rows.Select(r => new CancellationRow(r.Orderdetailid, r.Ordernumber, r.party, r.captain, r.ordertype, r.table, r.seat,
+            r.item, r.Itemid, r.Qty, r.Price, r.amount, r.orderedat, r.Cancelledat, r.cancelledby, r.approvedby, r.reason, r.Cancelnote,
+            r.kitchenstatus, r.Wastage, r.billtime, r.billnumber, false)).ToList();
+
+        // Whole orders cancelled (Orders/CancelOrder): their items are not marked one by one, so they are listed from the
+        // order. When / who come from the OrderCancelled audit; orders cancelled before that audit existed use their
+        // business date (cancelled at / by unknown). Cancel reasons are only on item cancels, so a reason filter skips these.
+        if (!(reasonId is > 0))
+        {
+            var audits = await _context.DineinAudits.AsNoTracking().ForBranch(tenant, branchId)
+                .Where(a => a.Event == DineinEvents.OrderCancelled && a.Orderid != null)
+                .Select(a => new { a.Orderid, a.Createdat, a.Userid }).ToListAsync();
+            var auditByOrder = audits.GroupBy(a => a.Orderid!.Value).ToDictionary(g => g.Key, g => g.OrderBy(a => a.Createdat).First());
+            var auditedInRange = auditByOrder.Values.Where(a => a.Createdat >= dayFrom && a.Createdat < dayTo).Select(a => a.Orderid!.Value).ToList();
+            var auditedAll = auditByOrder.Keys.ToList();
+
+            var cancelledOrders = orders.Where(o => o.Status == "cancelled" &&
+                (auditedInRange.Contains(o.Orderid) ||
+                 (!auditedAll.Contains(o.Orderid) && o.Businessdate >= dayFrom && o.Businessdate < dayTo)));
+            if (captainId is > 0)
+                cancelledOrders = cancelledOrders.Where(o => o.Waiterid == captainId || _context.Parties.Any(p => p.Partyid == o.Partyid && p.Captainid == captainId));
+
+            var wq = from d in _context.Orderdetails.AsNoTracking()
+                     join o in cancelledOrders on d.Orderid equals o.Orderid
+                     select new { d, o };
+            if (itemId is > 0) wq = wq.Where(x => x.d.Itemid == itemId);
+            var whole = await wq.Select(x => new
+            {
+                x.d.Orderdetailid,
+                x.o.Orderid,
+                x.o.Ordernumber,
+                party = _context.Parties.Where(p => p.Partyid == x.o.Partyid).Select(p => p.Partycode).FirstOrDefault(),
+                captain = _context.Users.Where(u => u.Userid == (_context.Parties.Where(p => p.Partyid == x.o.Partyid).Select(p => p.Captainid).FirstOrDefault() ?? x.o.Waiterid)).Select(u => u.Username).FirstOrDefault(),
+                ordertype = _context.Ordertypes.Where(t => t.Ordertypeid == x.o.Ordertypeid).Select(t => t.Ordertypename).FirstOrDefault(),
+                table = _context.Tables.Where(t => t.Tableid == x.o.Tableid).Select(t => t.Tablename).FirstOrDefault(),
+                seat = x.d.Seatid == null ? (x.o.Partyid == null ? null : "All") : _context.Seats.Where(s => s.Seatid == x.d.Seatid).Select(s => s.Seatname).FirstOrDefault(),
+                item = _context.Items.Where(i => i.Itemid == x.d.Itemid).Select(i => i.Itemname).FirstOrDefault(),
+                x.d.Itemid, x.d.Qty, x.d.Price,
+                amount = x.d.Sumofprice ?? x.d.Qty * x.d.Price,
+                orderedat = x.o.Timedate,
+                x.o.Remarks,
+                x.d.KOTStatus, x.d.Kotsentat,
+                billtime = _context.Billheaders.Where(b => b.Billid == x.o.Billingid && x.o.Billingid > 0).Select(b => (DateTime?)b.Datetime).FirstOrDefault(),
+                billnumber = _context.Billheaders.Where(b => b.Billid == x.o.Billingid && x.o.Billingid > 0).Select(b => b.Billnumber).FirstOrDefault()
+            }).Take(5000).ToListAsync();
+
+            var userIds = audits.Where(a => a.Userid != null).Select(a => a.Userid!.Value).Distinct().ToList();
+            var userNames = await _context.Users.AsNoTracking().Where(u => userIds.Contains(u.Userid)).ToDictionaryAsync(u => u.Userid, u => u.Username);
+            foreach (var w in whole)
+            {
+                auditByOrder.TryGetValue(w.Orderid, out var audit);
+                string kitchen = w.Kotsentat != null || !string.IsNullOrEmpty(w.KOTStatus) ? (string.IsNullOrEmpty(w.KOTStatus) ? "sent" : w.KOTStatus) : "notsent";
+                data.Add(new CancellationRow(w.Orderdetailid, w.Ordernumber, w.party, w.captain, w.ordertype, w.table, w.seat,
+                    w.item, w.Itemid, w.Qty, w.Price, w.amount, w.orderedat, audit?.Createdat,
+                    audit?.Userid is int uid ? userNames.GetValueOrDefault(uid) : null, null,
+                    "Whole order cancelled", w.Remarks, kitchen, false, w.billtime, w.billnumber, true));
+            }
+            data = data.OrderByDescending(r => r.Cancelledat ?? r.Orderedat).ToList();
+        }
+
         return Ok(new
         {
             status = "Success",
-            data = rows,
+            data,
             summary = new
             {
-                lines = rows.Count,
-                qty = rows.Sum(r => r.Qty),
-                amount = rows.Sum(r => r.amount),
-                wastageAmount = rows.Where(r => r.Wastage).Sum(r => r.amount)
+                lines = data.Count,
+                qty = data.Sum(r => r.Qty),
+                amount = data.Sum(r => r.Amount),
+                wastageAmount = data.Where(r => r.Wastage).Sum(r => r.Amount)
             }
         });
     }
+
+    // One row of the Cancellation Report (camelCase in JSON: orderdetailid ... wholeorder).
+    public record CancellationRow(int Orderdetailid, string? Ordernumber, string? Party, string? Captain, string? Ordertype,
+        string? Table, string? Seat, string? Item, int Itemid, int Qty, decimal Price, decimal Amount, DateTime Orderedat,
+        DateTime? Cancelledat, string? Cancelledby, string? Approvedby, string? Reason, string? Cancelnote, string? Kitchenstatus,
+        bool Wastage, DateTime? Billtime, string? Billnumber, bool Wholeorder);
 }

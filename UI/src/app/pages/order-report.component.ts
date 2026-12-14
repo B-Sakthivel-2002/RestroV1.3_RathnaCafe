@@ -19,7 +19,7 @@ import { ActivatedRoute } from '@angular/router';
       <div class="right-side">
          <div class="wrapper">
             <div class="right-side">
-              <div class="sub-header al-sub-header">
+              <div class="sub-header al-sub-header or-head">
                   <div class="tt">
                     <h2 class="mn-tt">Order Report</h2>
                   </div>  
@@ -50,19 +50,26 @@ import { ActivatedRoute } from '@angular/router';
                               <option value="printed">Printed</option>                            
                               <option value="cancelled">Cancelled</option>
                           </select>
-                        </div>         
+                        </div>
+                        <div class="form-bg">
+                          <label>Bill Id</label>
+                          <input type="text" class="form-ctrl" [(ngModel)]="filterBillId" />
+                        </div>
+                        <div class="form-bg">
+                          <label>Bill No</label>
+                          <input type="text" class="form-ctrl" [(ngModel)]="filterBillNo" />
+                        </div>
                         
                        
 
-                        <button type="button" class="btn btn-primary" (click)="getOrderReport()" [disabled]="dateInvalid">Submit</button> 
+                        <button type="button" class="btn btn-primary or-submit" (click)="getOrderReport()" [disabled]="dateInvalid">Submit</button> 
                       </div>     
-                      <div class="fl-col">
-                        <div *ngIf="dateInvalid" class="error-txt">
+                      @if (dateInvalid) {
+                        <div class="error-txt">
                           From date should be before or equal to To date
-                        </div>  
-                      </div>   
-                  </div>  
-                   <br>       
+                        </div>
+                      }
+                  </div>
               </div>
               <div class="cnt">
                
@@ -77,14 +84,13 @@ import { ActivatedRoute } from '@angular/router';
                         <th scope="col">Date & Time </th>
                         <th>Duration</th>
                         <th scope="col" >Status</th>     
-                              
-                        <th scope="col" style="width:200px"  >Action</th>
+
                        
                       </tr>
                     </thead>
                     <tbody>
 
-                      @for(bl of orderList; track bl.orderid){
+                      @for(bl of filteredOrders; track bl.orderid){
                       <tr>
                         <td>{{bl.orderid}}</td>
                         <td>{{bl.billingid}}</td>
@@ -98,22 +104,10 @@ import { ActivatedRoute } from '@angular/router';
                              {{bl.status=='submitted' ? 'Submitted' : bl.status=='approved' ? 'Closed' : bl.status=='cancelled' ? 'Cancelled' : bl.status}}
                           </span>
                         </td>                           
-                        <td class="custom-btn">      
-                          @if(bl.status=='submitted'){                      	
-                            <button type="button" class="btn btn-danger" (click)="openModal(orderFloorTemplate,bl,'cancel')">
-                                <i class="pi pi-trash " ></i>
-                                <!-- <span>Cancel</span> -->
-                            </button>
-                            <button type="button" class="btn btn-primary" (click)="openModal(orderFloorTemplate,bl,'edit')">
-                                <i class="pi pi-pencil " ></i>
-                                <!-- <span>Edit</span> -->
-                            </button>
-                          }
-                        </td>
                       </tr>
                      }     
                      @empty {
-                        <tr><td colspan="9" class="text-center">No data found</td></tr>
+                        <tr><td colspan="8" class="text-center">No data found</td></tr>
                       }
                  
                     </tbody>
@@ -213,10 +207,33 @@ import { ActivatedRoute } from '@angular/router';
         </div>
      </ng-template>
   `,
-  styles: ``
+  styles: `
+    /* Heading on its own row, filters below it in one left-aligned row (wraps on small screens). */
+    .or-head { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 30px; min-height: 0; }
+    .or-head .tt { margin: 0; }
+    .or-head .tt .mn-tt { margin: 0; }
+    .or-head .btn-bg.spl-bg { width: 100%; margin: 0; padding: 0; }
+    .or-head .btn-bg.spl-bg .fl-col { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: 10px; margin: 0; padding: 0; }
+    .or-head .btn-bg .form-bg { float: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; }
+    .or-head .btn-bg .form-bg label { margin-bottom: 2px; }
+    .or-head .error-txt { margin-top: 4px; text-align: left; }
+    .or-head .btn-bg .form-bg .form-ctrl { width: 170px; height: 38px; margin: 0; }
+    .or-head .or-submit { margin: 0; height: 38px; }
+  `
 })
 export class OrderReportComponent {
   orderList:Array<any>=[];
+  filterBillId: string = '';
+  filterBillNo: string = '';
+
+  // Bill Id / Bill No boxes: narrow the loaded orders as you type.
+  get filteredOrders(): Array<any> {
+    const id = this.filterBillId.trim();
+    const no = this.filterBillNo.trim().toLowerCase();
+    return this.orderList.filter(o =>
+      (!id || (o.billingid ?? '').toString().includes(id)) &&
+      (!no || (o.billnumber ?? '').toString().toLowerCase().includes(no)));
+  }
 
   inputFromDate: string ='';
   inputToDate: string='';

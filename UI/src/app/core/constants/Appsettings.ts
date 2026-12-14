@@ -143,8 +143,8 @@ export const menuList ={
           url: "/bill-changes-report",
           icon: ""
         },{
-          name: "Branch Summary (HO)",
-          url: "/branch-summary-report",
+          name: "Activity Log",
+          url: "/activity-log",
           icon: ""
         },{
           name: "Parcel Waiting Time",

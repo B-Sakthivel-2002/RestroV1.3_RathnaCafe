@@ -131,10 +131,7 @@ export class DashboardComponent implements OnInit {
   quickLinks = [
     { url: '/open-close-day', label: 'Work Period', hint: 'Open or close the business day', icon: 'pi-clock', tone: 'var(--rp-tone-1)' },
     { url: '/kot-list', label: 'KOT Dashboard', hint: 'Kitchen orders in progress', icon: 'pi-list', tone: 'var(--rp-tone-2)' },
-    { url: '/kot-list/captain', label: 'Captain Dashboard', hint: 'Ready to serve, by captain', icon: 'pi-users', tone: 'var(--rp-tone-3)' },
-    { url: '/dinein', label: 'Dine In', hint: 'Tables and running orders', icon: 'pi-table', tone: 'var(--rp-tone-4)' },
-    { url: '/order/0/0/2', label: 'Take away', hint: 'New counter bill', icon: 'pi-shopping-bag', tone: 'var(--rp-tone-1)' },
-    { url: '/order/0/0/3', label: 'Home Delivery', hint: 'New delivery order', icon: 'pi-truck', tone: 'var(--rp-tone-2)' }
+    { url: '/kot-list/captain', label: 'Captain Dashboard', hint: 'Ready to serve, by captain', icon: 'pi-users', tone: 'var(--rp-tone-3)' }
   ];
   reportLinks = [
     { url: '/sales-report', label: 'Sales Report', hint: 'Bills, totals and payments', icon: 'pi-chart-line', tone: 'var(--rp-tone-1)' },

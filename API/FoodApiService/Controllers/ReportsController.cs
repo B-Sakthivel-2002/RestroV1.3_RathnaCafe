@@ -286,6 +286,15 @@ public class ReportsController : ControllerBase
             Start = g.Min(x => x.Timedate)
         }).ToList();
 
+        // Seats free right now per table: active seats minus the ones a party is sitting on.
+        var activeSeats = await _context.Seats.AsNoTracking().Where(s => tableIds.Contains(s.Tableid) && s.Active)
+            .Select(s => new { s.Seatid, s.Tableid }).ToListAsync();
+        var activeSeatIds = activeSeats.Select(s => s.Seatid).ToList();
+        var takenSeatIds = (await _context.PartySeats.AsNoTracking().Where(p => activeSeatIds.Contains(p.Seatid) && p.Totime == null)
+            .Select(p => p.Seatid).ToListAsync()).ToHashSet();
+        var freeSeats = activeSeats.Where(s => !takenSeatIds.Contains(s.Seatid))
+            .GroupBy(s => s.Tableid).ToDictionary(g => g.Key, g => g.Count());
+
         var all = partySittings.Concat(legacySittings).ToList();
         var data = tables.Select(t =>
         {
@@ -301,7 +310,8 @@ public class ReportsController : ControllerBase
                 occupiedminutes = (int)Math.Round(mine.Sum(s => s.Minutes)),
                 avgminutes = mine.Count == 0 ? 0 : (int)Math.Round(mine.Average(s => s.Minutes)),
                 longestminutes = mine.Count == 0 ? 0 : (int)Math.Round(mine.Max(s => s.Minutes)),
-                state = t.Tablestate
+                state = t.Tablestate,
+                freeseats = freeSeats.GetValueOrDefault(t.Tableid)
             };
         }).OrderByDescending(x => x.sittings).ThenBy(x => x.table).ToList();
 
@@ -560,6 +570,56 @@ public class ReportsController : ControllerBase
     }
 
     public record ChangeRow(DateTime At, string Kind, string? Reference, string? Party, string? Details, string? Oldvalue, string? Newvalue, string? By, string? Approvedby, string? Branch);
+
+    // ================================================================ activity log
+
+    // Every logged edit / cancel / delete (bills, orders, items, cash) and master add / edit / delete
+    // between the dates (time of the change), newest first. Filters by user / page / area / action are on the page.
+    [Authorize(Roles = "Admin,SuperAdmin")]
+    [HttpGet("ActivityLog")]
+    public async Task<IActionResult> ActivityLog(DateTime? fromDate, DateTime? toDate, int? branchId = null)
+    {
+        const int MaxRows = 5000;
+        var tenant = await _tenant.GetAsync();
+        var (from, to) = Days(fromDate, toDate);
+        var end = to.AddDays(1);
+        var logs = await _context.ActivityLogs.AsNoTracking().ForBranch(tenant, branchId)
+            .Where(l => l.Createdat >= from && l.Createdat < end)
+            .OrderByDescending(l => l.Createdat).ThenByDescending(l => l.Logid)
+            .Take(MaxRows + 1)
+            .ToListAsync();
+        bool more = logs.Count > MaxRows;
+        if (more) logs.RemoveAt(MaxRows);
+
+        var users = await UserNamesAsync(logs.Select(l => l.Userid));
+        var branches = await BranchNamesAsync(tenant);
+        var data = logs.Select(l => new
+        {
+            l.Logid,
+            at = l.Createdat,
+            user = l.Userid is int u ? users.GetValueOrDefault(u) ?? l.Username : l.Username,
+            l.Role,
+            l.Page,
+            l.Endpoint,
+            l.Area,
+            l.Module,
+            l.Action,
+            l.Recordid,
+            l.Recordname,
+            changes = ParseChanges(l.Changes),
+            branch = l.Branchid is int b ? branches.GetValueOrDefault(b) : null
+        }).ToList();
+        return Ok(new { status = "Success", data, more, summary = new { count = data.Count } });
+    }
+
+    private sealed record LogChange(string f, string? o, string? n);
+
+    private static List<LogChange> ParseChanges(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return new();
+        try { return System.Text.Json.JsonSerializer.Deserialize<List<LogChange>>(json) ?? new(); }
+        catch (System.Text.Json.JsonException) { return new(); }
+    }
 
     // ================================================================ head office: branch summary
 

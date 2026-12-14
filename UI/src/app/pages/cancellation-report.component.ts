@@ -53,22 +53,26 @@ import { BsModalService } from 'ngx-bootstrap/modal';
       <div class="cr-scroll">
         <table class="table cr-table">
           <thead><tr>
-            <th>Party</th><th>Table</th><th>Seat</th><th>Item</th><th class="r">Qty</th><th class="r">Amount</th><th>Ordered at</th>
-            <th>Cancelled at</th><th>Cancelled by</th><th>Approved by</th><th>Reason</th><th>Kitchen status</th><th>Bill time</th><th>Type</th>
+            <th>Order No</th><th>Party</th><th>Table</th><th>Seat</th><th>Item</th><th class="r">Qty</th><th class="r">Amount</th><th>Ordered at</th>
+            <th>Cancelled at</th><th>Cancelled by</th><th>Approved by</th><th>Captain</th><th>Reason</th><th>Kitchen status</th><th>Bill No</th><th>Bill time</th><th>Type</th>
           </tr></thead>
           <tbody>
             @for (r of rows; track r.orderdetailid) {
               <tr [class.waste]="r.wastage">
-                <td>{{ r.party || '-' }}</td><td>{{ r.table || '-' }}</td><td>{{ r.seat || '-' }}</td><td>{{ r.item }}</td>
+                <td>{{ r.ordernumber || '-' }}</td><td>{{ r.party || '-' }}</td><td>{{ r.table || '-' }}</td><td>{{ r.seat || '-' }}</td><td>{{ r.item }}</td>
                 <td class="r">{{ r.qty }}</td><td class="r">{{ r.amount | number:'1.2-2' }}</td>
-                <td>{{ r.orderedat | date:'dd/MM hh:mm a' }}</td><td>{{ r.cancelledat | date:'dd/MM hh:mm a' }}</td>
-                <td>{{ r.cancelledby }}</td><td>{{ r.approvedby || '-' }}</td>
-                <td>{{ r.reason || r.cancelnote || '-' }}</td>
+                <td>{{ r.orderedat | date:'dd/MM hh:mm a' }}</td><td>{{ r.cancelledat ? (r.cancelledat | date:'dd/MM hh:mm a') : '-' }}</td>
+                <td>{{ r.cancelledby || '-' }}</td><td>{{ r.approvedby || '-' }}</td><td>{{ r.captain || '-' }}</td>
+                <td>
+                  @if (r.wholeorder) { <span class="cr-whole">Whole order</span> } @else { {{ r.reason || '-' }} }
+                  @if (r.cancelnote) { <div class="muted">{{ r.cancelnote }}</div> }
+                </td>
                 <td>{{ kitchenLabel(r) }}</td>
+                <td>{{ r.billnumber || '-' }}</td>
                 <td>{{ r.billtime ? (r.billtime | date:'dd/MM hh:mm a') : '-' }}</td>
                 <td>{{ r.ordertype }}</td>
               </tr>
-            } @empty { <tr><td colspan="14" class="muted">No cancelled items.</td></tr> }
+            } @empty { <tr><td colspan="17" class="muted">No cancelled items.</td></tr> }
           </tbody>
         </table>
       </div>
@@ -98,6 +102,7 @@ import { BsModalService } from 'ngx-bootstrap/modal';
     .cr-table{ color:var(--rp-text); font-size:var(--rp-fs-sm); white-space:nowrap; }
     .cr-table .r{ text-align:right; }
     .cr-table tr.waste td{ color:var(--rp-danger); }
+    .cr-whole{ display:inline-block; padding:1px 8px; border-radius:var(--rp-radius-pill); background:var(--rp-danger-soft); color:var(--rp-danger-ink); font-weight:600; }
   `
 })
 export class CancellationReportComponent implements OnInit {

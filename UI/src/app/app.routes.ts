@@ -330,6 +330,11 @@ export const routes: Routes = [
       data:{dataRoles:['Admin','SuperAdmin','Manager']},
       canActivate: [RoleGuard]
    },{
+      path:'activity-log',
+      loadComponent:()=>import('./pages/reports/activity-log-report.component').then(m=>m.ActivityLogReportComponent),
+      data:{dataRoles:['Admin','SuperAdmin']},
+      canActivate: [RoleGuard]
+   },{
       path:'bill-changes-report',
       loadComponent:()=>import('./pages/reports/bill-changes-report.component').then(m=>m.BillChangesReportComponent),
       data:{dataRoles:['Admin','SuperAdmin','Manager']},

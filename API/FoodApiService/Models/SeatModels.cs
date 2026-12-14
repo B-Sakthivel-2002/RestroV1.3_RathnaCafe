@@ -167,6 +167,8 @@ public static class DineinEvents
     public const string SeatTransferred = "SeatTransferred";
     public const string SeatReleased = "SeatReleased";
     public const string ItemCancelled = "ItemCancelled";
+    // A whole order cancelled (Orders/CancelOrder): when and who, for the Cancellation Report.
+    public const string OrderCancelled = "OrderCancelled";
     public const string QuotationCreated = "QuotationCreated";
     public const string QuotationChanged = "QuotationChanged";
     public const string QuotationVoided = "QuotationVoided";

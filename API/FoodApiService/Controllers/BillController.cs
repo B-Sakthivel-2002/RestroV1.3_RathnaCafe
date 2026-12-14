@@ -23,12 +23,14 @@ public class BillController : ControllerBase
     private readonly BillCalculator _calc;
     private readonly BackgroundPrinter _printer;
     private readonly DineinService _dinein;
+    private readonly LineCancelService _cancel;
 
     // Set while FinalizeQuotation creates the clubbed bill through CreateBill.
     private bool _billingQuotation;
-    public BillController(HotelContext context, IHubContext<KOTNotificationHub> hub, IConfiguration configuration, ITenantContext tenant, DocumentNumberService numbers, SeatingService seating, PrintQueue printQueue, WhatsAppService whatsApp, BillCalculator calc, BackgroundPrinter printer, DineinService dinein)
+    public BillController(HotelContext context, IHubContext<KOTNotificationHub> hub, IConfiguration configuration, ITenantContext tenant, DocumentNumberService numbers, SeatingService seating, PrintQueue printQueue, WhatsAppService whatsApp, BillCalculator calc, BackgroundPrinter printer, DineinService dinein, LineCancelService cancel)
     {
         _dinein = dinein;
+        _cancel = cancel;
         _printer = printer;
         _calc = calc;
         _printQueue = printQueue;
@@ -126,7 +128,7 @@ public class BillController : ControllerBase
                 .Where(o => o.Orderid == request.OrderIds[0])
                 .FirstOrDefaultAsync();
 
-            string billnumber = await _numbers.NextAsync(DocumentNumberService.Bill, branchid, order.Businessdate ?? DateHelper.GetBusinessDate(DateTime.Now));
+            string billnumber = await _numbers.NextBillNumberAsync(branchid, order.Businessdate ?? DateHelper.GetBusinessDate(DateTime.Now), order.Ordertypeid);
 
             // Amounts are calculated here from the orders (item-wise tax, automatic discounts); the client's
             // numbers are not used, except the amount typed for a "customize" discount (request.Discount).
@@ -653,7 +655,7 @@ public class BillController : ControllerBase
             return BadRequest(new { status = "Error", message = "This bill has no orders left to edit" });
         // Party bills (seat flow) are changed with the payment-mode change, or cancelled and billed again.
         if (orders.Any(o => o.Partyid != null))
-            return BadRequest(new { status = "Error", message = "Party bills cannot be reopened. Change the payment mode, or cancel the bill." });
+            return BadRequest(new { status = "Error", message = "Dine-in party bills are not reopened: change their items with Edit bill (Bill/{id}/EditItems)." });
 
         var tableIds = orders.Where(o => o.Tableid > 0).Select(o => o.Tableid!.Value).Distinct().ToList();
         if (tableIds.Count > 1)
@@ -706,6 +708,171 @@ public class BillController : ControllerBase
     }
 
     // Rules shared by cancel and reopen; returns the bill (tracked) or the refusal.
+    public class EditItemsRequest
+    {
+        public string? Reason { get; set; }
+        // New quantity per line of the bill (0 = remove). Lines not listed stay as they are.
+        public List<EditLineQty> Lines { get; set; } = new();
+        // Items added to the bill.
+        public List<EditAddItem> Add { get; set; } = new();
+    }
+    public class EditLineQty { public int Orderdetailid { get; set; } public int Qty { get; set; } }
+    public class EditAddItem { public int Itemid { get; set; } public int Qty { get; set; } }
+
+    // The items of a settled bill for the "Edit bill" popup: its lines, whether it is a dine-in party bill
+    // (edited in place) and the menu items that can be added.
+    [Authorize(Roles = "Admin,SuperAdmin,Captain")]
+    [HttpGet("{id:int}/EditLines")]
+    public async Task<IActionResult> GetEditLines(int id)
+    {
+        var tenant = await _tenant.GetAsync();
+        var bill = await _context.Billheaders.AsNoTracking().ForBranch(tenant).FirstOrDefaultAsync(b => b.Billid == id);
+        if (bill == null)
+            return NotFound(new { status = "Error", message = "Bill not found" });
+        var orderIds = await _context.Billdetails.Where(d => d.Billid == id).Select(d => d.Orderid).ToListAsync();
+        var orders = await _context.Orders.AsNoTracking().Where(o => orderIds.Contains(o.Orderid) && o.Status != "cancelled")
+            .Select(o => new { o.Orderid, o.Ordernumber, o.Partyid }).ToListAsync();
+        var activeIds = orders.Select(o => o.Orderid).ToList();
+        var numbers = orders.ToDictionary(o => o.Orderid, o => o.Ordernumber);
+        var lines = await _context.Orderdetails.AsNoTracking().Where(d => activeIds.Contains(d.Orderid))
+            .OrderBy(d => d.Orderid).ThenBy(d => d.Orderdetailid)
+            .Select(d => new
+            {
+                d.Orderdetailid, d.Orderid, d.Itemid, d.Qty, d.Price,
+                item = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => i.Itemname).FirstOrDefault(),
+                seat = _context.Seats.Where(s => s.Seatid == d.Seatid).Select(s => s.Seatname).FirstOrDefault()
+            }).ToListAsync();
+        var items = await _context.Items.AsNoTracking().Where(i => i.Branchid == bill.Branchid && i.Active != false)
+            .OrderBy(i => i.Itemname).Select(i => new { i.Itemid, i.Itemname, price = i.Defaultprice ?? 0m }).ToListAsync();
+        return Ok(new
+        {
+            status = "Success",
+            partyBill = orders.Any(o => o.Partyid != null),
+            bill = new { bill.Billid, bill.Billnumber, bill.Totalamount, bill.Subtotal, bill.Tax, bill.Discount, bill.Extraamount, bill.Iscomplementary },
+            lines = lines.Select(l => new { l.Orderdetailid, l.Orderid, ordernumber = numbers.GetValueOrDefault(l.Orderid), l.Itemid, l.item, l.seat, l.Qty, l.Price }),
+            items
+        });
+    }
+
+    // Edits the items of a settled bill in place (dine-in party bills, which are not reopened): quantities
+    // changed, items removed or added. Nothing happens to the party, its seats or the table. A removed
+    // quantity is kept as a cancelled line (reason = the edit reason); tax, discount and extra charges are
+    // worked out again and the bill keeps its number, payment mode and settled state. Same rules as
+    // "Reopen for editing": branch switch "orderedit" on, bill of the open work period, a reason.
+    [Authorize(Roles = "Admin,SuperAdmin,Captain")]
+    [HttpPost("{id:int}/EditItems")]
+    public async Task<IActionResult> EditSettledBillItems(int id, [FromBody] EditItemsRequest request)
+    {
+        var tenant = await _tenant.GetAsync();
+        var (bill, error) = await LoadForChangeAsync(tenant, id, request?.Reason, edit: true);
+        if (bill == null)
+            return error!;
+        string reason = request!.Reason!.Trim();
+
+        var orderIds = await _context.Billdetails.Where(d => d.Billid == bill.Billid).Select(d => d.Orderid).ToListAsync();
+        var orders = await _context.Orders.Where(o => orderIds.Contains(o.Orderid) && o.Status != "cancelled").OrderBy(o => o.Orderid).ToListAsync();
+        if (orders.Count == 0)
+            return BadRequest(new { status = "Error", message = "This bill has no orders left to edit" });
+        var activeOrderIds = orders.Select(o => o.Orderid).ToList();
+        // Every live line of the bill is tracked, so the order totals are worked out from all of them.
+        var lines = await _context.Orderdetails.Where(d => activeOrderIds.Contains(d.Orderid)).ToListAsync();
+        var byId = lines.ToDictionary(l => l.Orderdetailid);
+
+        var newQty = lines.ToDictionary(l => l.Orderdetailid, l => l.Qty);
+        foreach (var e in request.Lines ?? new())
+        {
+            if (!byId.ContainsKey(e.Orderdetailid))
+                return BadRequest(new { status = "Error", message = "An item of this bill has changed. Open the bill again." });
+            if (e.Qty < 0 || e.Qty > 999)
+                return BadRequest(new { status = "Error", message = "Quantity must be between 0 and 999" });
+            newQty[e.Orderdetailid] = e.Qty;
+        }
+        var adds = (request.Add ?? new()).Where(a => a.Qty != 0).ToList();
+        if (adds.Any(a => a.Qty < 0 || a.Qty > 999))
+            return BadRequest(new { status = "Error", message = "Quantity must be between 1 and 999" });
+        var addIds = adds.Select(a => a.Itemid).Distinct().ToList();
+        var addItems = await _context.Items.AsNoTracking().Where(i => addIds.Contains(i.Itemid) && i.Branchid == bill.Branchid)
+            .ToDictionaryAsync(i => i.Itemid);
+        if (addItems.Count != addIds.Count)
+            return BadRequest(new { status = "Error", message = "An added item was not found in this branch" });
+
+        bool anyChange = adds.Count > 0 || lines.Any(l => newQty[l.Orderdetailid] != l.Qty);
+        if (!anyChange)
+            return BadRequest(new { status = "Error", message = "Nothing was changed" });
+        if (adds.Count == 0 && newQty.Values.All(q => q == 0))
+            return BadRequest(new { status = "Error", message = "Every item would be removed. Cancel the bill instead." });
+
+        var now = DateTime.Now;
+        var changes = new List<string>();
+        var cancelRequest = new LineCancelRequest(null, reason, null, null);
+        await using var tx = await _context.Database.BeginTransactionAsync();
+        foreach (var line in lines)
+        {
+            int qty = newQty[line.Orderdetailid];
+            if (qty == line.Qty)
+                continue;
+            var order = orders.First(o => o.Orderid == line.Orderid);
+            changes.Add($"item {line.Itemid} qty {line.Qty} -> {qty}");
+            if (qty < line.Qty)
+                _cancel.Cancel(order, line, line.Qty - qty, cancelRequest, tenant.UserId, null);
+            else
+            {
+                line.Qty = qty;
+                line.Sumofprice = line.Qty * line.Price;
+            }
+        }
+        // Added items go on the bill's first order; served already, so no KOT.
+        var first = orders[0];
+        foreach (var a in adds)
+        {
+            decimal price = addItems[a.Itemid].Defaultprice ?? 0m;
+            _context.Orderdetails.Add(new Orderdetail
+            {
+                Orderid = first.Orderid,
+                Itemid = a.Itemid,
+                Qty = a.Qty,
+                Price = price,
+                Sumofprice = a.Qty * price,
+                KOTStatus = KotStatuses.PickedUp,
+                Kotstatusat = now,
+                Note = "Added while editing the bill",
+                Branchid = first.Branchid,
+                Outletid = first.Outletid
+            });
+            changes.Add($"added item {a.Itemid} x{a.Qty}");
+        }
+        foreach (var o in orders)
+            _cancel.RecalculateOrder(o);
+        await _context.SaveChangesAsync();
+
+        // Amounts again from the bill's orders, with the bill's discount (same as settling).
+        var liveIds = orders.Where(o => o.Status != "cancelled").Select(o => o.Orderid).ToList();
+        int? billDiscountId = bill.Discountid ?? await _context.Billdetails.Where(d => d.Billid == bill.Billid && d.Discountid > 0)
+            .Select(d => d.Discountid).FirstOrDefaultAsync();
+        var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), liveIds, billDiscountId, (double)(bill.Customdiscount ?? 0m));
+        decimal oldTotal = bill.Totalamount ?? 0m;
+        bill.Totalamount = (decimal)amounts.Total;
+        bill.Tax = (decimal)amounts.Tax;
+        bill.Subtotal = (decimal)amounts.SubTotal;
+        bill.Discount = (decimal)amounts.Discount;
+        bill.Discountid = amounts.Discount != 0 ? amounts.DiscountId : null;
+        bill.Extraamount = (decimal)amounts.ExtraAmount;
+        // A fully paid bill stays fully paid with its payment mode.
+        if (bill.Iscomplementary != true && (bill.Paidamount ?? 0m) >= oldTotal)
+            bill.Paidamount = bill.Totalamount;
+        bill.Updatedby = tenant.UserId;
+        HttpContext.Items[ActivityLogInterceptor.ReasonKey] = reason;
+        await _context.SaveChangesAsync();
+        await tx.CommitAsync();
+
+        return Ok(new
+        {
+            status = "Success",
+            message = $"Bill {bill.Billnumber} updated: {oldTotal:0.00} -> {bill.Totalamount:0.00}",
+            data = new { bill.Billid, bill.Billnumber, oldTotal, bill.Totalamount }
+        });
+    }
+
     private async Task<(Billheader? Bill, IActionResult? Error)> LoadForChangeAsync(TenantInfo tenant, int id, string? reason, bool edit)
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 250)
@@ -932,25 +1099,44 @@ public class BillController : ControllerBase
         return Ok(new { status = "Success", message = "Bill retrieved successfully.", data = bill });
     }
 
-    // Items and quantities of one bill (view icon on the take away / home delivery screens).
+    // One bill with its items (view icon on the take away / home delivery screens):
+    // data = items (name, qty, price, amount), bill = header details and totals.
     [HttpGet("{id:int}/Items")]
     public async Task<IActionResult> GetBillItems(int id)
     {
         var tenant = await _tenant.GetAsync();
-        if (!await _context.Billheaders.ForBranch(tenant).AnyAsync(b => b.Billid == id))
+        var header = await _context.Billheaders.ForBranch(tenant).AsNoTracking().FirstOrDefaultAsync(b => b.Billid == id);
+        if (header == null)
             return NotFound(new { status = "Error", message = "Bill not found" });
-        var orderIds = await _context.Billdetails.AsNoTracking().Where(d => d.Billid == id && d.Order.Status != "cancelled")
-            .Select(d => d.Orderid).Distinct().ToListAsync();
+        var orders = await _context.Billdetails.AsNoTracking().Where(d => d.Billid == id && d.Order.Status != "cancelled")
+            .Select(d => new { d.Orderid, d.Order.Ordernumber, d.Order.Ordertypeid }).Distinct().ToListAsync();
+        var orderIds = orders.Select(o => o.Orderid).ToList();
         var data = await _context.Orderdetails.AsNoTracking().Where(d => orderIds.Contains(d.Orderid))
             .OrderBy(d => d.Orderdetailid)
             .Select(d => new
             {
                 d.Orderdetailid,
                 Name = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => i.Itemname).FirstOrDefault(),
-                d.Qty
+                d.Qty,
+                d.Price,
+                Amount = d.Sumofprice ?? d.Qty * d.Price
             })
             .ToListAsync();
-        return Ok(new { status = "Success", data });
+        var typeId = orders.Select(o => o.Ordertypeid).FirstOrDefault();
+        string? orderType = typeId.HasValue
+            ? await _context.Ordertypes.Where(t => t.Ordertypeid == typeId).Select(t => t.Ordertypename).FirstOrDefaultAsync()
+            : null;
+        var bill = new
+        {
+            header.Billid, header.Billnumber, header.Datetime, header.Businessdate,
+            header.Billname, header.Phone, header.Address, header.Notes,
+            header.Subtotal, header.Tax, header.Discount, header.Extraamount, header.Totalamount,
+            header.Paidamount, header.Paymentmode, header.Status, header.Lifecyclestatus,
+            header.Iscomplementary, header.Complementaryreason,
+            OrderType = orderType,
+            OrderNumbers = string.Join(", ", orders.Select(o => o.Ordernumber ?? o.Orderid.ToString()))
+        };
+        return Ok(new { status = "Success", data, bill });
     }
 
     [HttpPost("DeleteBill/{id}")]
@@ -1549,7 +1735,7 @@ public class BillController : ControllerBase
 
     [Authorize(Roles = "Admin,SuperAdmin,Captain")]
     [HttpGet("GetPaymentWiseReport")]
-    public async Task<IActionResult> GetPaymentWiseReport(DateTime? fromDate, DateTime? toDate, int? branchId = null)
+    public async Task<IActionResult> GetPaymentWiseReport(DateTime? fromDate, DateTime? toDate, int? branchId = null, bool detail = false)
     {
         var tenant = await _tenant.GetAsync();
 
@@ -1565,6 +1751,24 @@ public class BillController : ControllerBase
             query = query.Where(x => x.Businessdate <= toDate.Value.Date);
         }
 
+        // detail = true ("In detail" on the report page): one row per business date and payment mode, latest date first.
+        if (detail)
+        {
+            var daily = await query
+                .GroupBy(x => new { Date = x.Businessdate!.Value.Date, x.Paymentmode })
+                .Select(g => new
+                {
+                    BusinessDate = (DateTime?)g.Key.Date,
+                    PaymentMode = g.Key.Paymentmode,
+                    BillCount = g.Count(),
+                    TotalAmount = g.Sum(x => x.Totalamount ?? 0m),
+                    PaidAmount = g.Sum(x => x.Paidamount ?? 0m)
+                })
+                .OrderByDescending(x => x.BusinessDate).ThenByDescending(x => x.TotalAmount)
+                .ToListAsync();
+            return Ok(new { status = "Success", data = daily });
+        }
+
         var data = await query
             .GroupBy(x => x.Paymentmode)
             .Select(g => new
@@ -1578,6 +1782,76 @@ public class BillController : ControllerBase
             .ToListAsync();
 
         return Ok(new { status = "Success", data });
+    }
+
+    // Tax collected by rate. Bills keep only their total tax, so the split is worked out from each bill's
+    // items the way BillCalculator does (item tax %, inclusive / exclusive; Express Stall untaxed when set).
+    // Rates use the items' current tax %: if an item's rate changed later, the difference shows as "Other".
+    [Authorize(Roles = "Admin,SuperAdmin")]
+    [HttpGet("GetTaxWiseReport")]
+    public async Task<IActionResult> GetTaxWiseReport(DateTime? fromDate, DateTime? toDate, int? branchId = null)
+    {
+        var tenant = await _tenant.GetAsync();
+        var query = _context.Billheaders.NotCancelled().ForBranch(tenant, branchId);
+        if (fromDate.HasValue) query = query.Where(x => x.Businessdate >= fromDate.Value.Date);
+        if (toDate.HasValue) query = query.Where(x => x.Businessdate <= toDate.Value.Date);
+
+        var bills = await query.AsNoTracking().Select(b => new { b.Billid, b.Tax, b.Subtotal }).ToListAsync();
+        var billIds = bills.Select(b => b.Billid).ToList();
+
+        var lines = await (from bd in _context.Billdetails
+                           join o in _context.Orders on bd.Orderid equals o.Orderid
+                           join d in _context.Orderdetails on o.Orderid equals d.Orderid
+                           where billIds.Contains(bd.Billid) && o.Status != "cancelled"
+                           select new
+                           {
+                               bd.Billid,
+                               d.Orderdetailid,
+                               Amount = d.Sumofprice ?? d.Qty * d.Price,
+                               OrderType = _context.Ordertypes.Where(t => t.Ordertypeid == o.Ordertypeid).Select(t => t.Ordertypename).FirstOrDefault(),
+                               Rate = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => i.Taxpercent).FirstOrDefault(),
+                               Inclusive = _context.Items.Where(i => i.Itemid == d.Itemid).Select(i => (bool?)i.Taxinclusive).FirstOrDefault()
+                           }).Distinct().ToListAsync();
+
+        bool expressNoTax = _calc.Settings.ExpressStallNoTax;
+        var byRate = new SortedDictionary<decimal, (decimal Taxable, decimal Tax, HashSet<int> Bills)>();
+        foreach (var l in lines)
+        {
+            decimal rate = expressNoTax && ExpressStall.IsOrderType(l.OrderType) ? 0m : (l.Rate ?? 0m);
+            decimal amount = l.Amount;
+            decimal tax = 0m, taxable = amount;
+            if (rate > 0 && amount != 0)
+            {
+                bool inclusive = l.Inclusive ?? true;
+                tax = inclusive ? amount - amount / (1 + rate / 100) : amount * rate / 100;
+                taxable = inclusive ? amount - tax : amount;
+            }
+            (decimal Taxable, decimal Tax, HashSet<int> Bills) cur = byRate.TryGetValue(rate, out var v) ? v : (0m, 0m, new HashSet<int>());
+            cur.Bills.Add(l.Billid);
+            byRate[rate] = (cur.Taxable + taxable, cur.Tax + tax, cur.Bills);
+        }
+
+        var data = byRate.Select(r => new
+        {
+            TaxRate = r.Key,
+            BillCount = r.Value.Bills.Count,
+            TaxableAmount = Math.Round(r.Value.Taxable, 2),
+            TaxAmount = Math.Round(r.Value.Tax, 2),
+            Cgst = Math.Round(r.Value.Tax / 2, 2),
+            Sgst = Math.Round(r.Value.Tax / 2, 2)
+        }).ToList();
+
+        decimal billTax = bills.Sum(b => b.Tax ?? 0m);
+        decimal other = Math.Round(billTax - data.Sum(d => d.TaxAmount), 2);
+        return Ok(new
+        {
+            status = "Success",
+            data,
+            billCount = bills.Count,
+            totalTax = Math.Round(billTax, 2),
+            totalTaxable = Math.Round(bills.Sum(b => b.Subtotal ?? 0m), 2),
+            otherTax = Math.Abs(other) >= 0.05m ? other : 0m
+        });
     }
 
     [Authorize(Roles = "Admin,SuperAdmin,Captain")]
@@ -1654,20 +1928,45 @@ public class BillController : ControllerBase
             query = query.Where(x => x.Businessdate <= toDate.Value.Date);
         }
 
-        var data = await query
-            .GroupBy(x => x.Customerid)
-            .Select(g => new
-            {
-                CustomerId = g.Key,
-                CustomerName = g.Select(x => x.Billname).FirstOrDefault(),
-                Phone = g.Select(x => x.Phone).FirstOrDefault(),
-                BillCount = g.Count(),
-                TotalAmount = g.Sum(x => x.Totalamount ?? 0m),
-                PaidAmount = g.Sum(x => x.Paidamount ?? 0m),
-                UnpaidAmount = g.Sum(x => (x.Totalamount ?? 0m) - (x.Paidamount ?? 0m))
-            })
-            .OrderByDescending(x => x.TotalAmount)
+        var bills = await query
+            .Select(x => new { x.Customerid, x.Billname, x.Phone, x.Totalamount, x.Paidamount, x.Status, x.Iscomplementary, x.Complementaryreason, x.Businessdate, x.Datetime })
             .ToListAsync();
+
+        // One row per customer (bills without a customer together, Customerid null/0), latest bill first.
+        // UnpaidReason says where the unpaid amount comes from: complimentary bills, bills not settled yet, short payment.
+        var data = bills
+            .GroupBy(x => x.Customerid ?? 0)
+            .Select(g =>
+            {
+                var latest = g.OrderByDescending(x => x.Datetime).First();
+                decimal compAmount = g.Where(x => x.Iscomplementary == true).Sum(x => (x.Totalamount ?? 0m) - (x.Paidamount ?? 0m));
+                var compReasons = g.Where(x => x.Iscomplementary == true && !string.IsNullOrWhiteSpace(x.Complementaryreason))
+                    .Select(x => x.Complementaryreason!.Trim()).Distinct().ToList();
+                var notSettled = g.Where(x => x.Iscomplementary != true && x.Status != "paid").ToList();
+                decimal notSettledAmount = notSettled.Sum(x => (x.Totalamount ?? 0m) - (x.Paidamount ?? 0m));
+                decimal shortPaid = g.Where(x => x.Iscomplementary != true && x.Status == "paid").Sum(x => (x.Totalamount ?? 0m) - (x.Paidamount ?? 0m));
+
+                var reasons = new List<string>();
+                if (compAmount > 0) reasons.Add($"Complimentary {compAmount:0.00}" + (compReasons.Count > 0 ? $" ({string.Join(", ", compReasons)})" : ""));
+                if (notSettledAmount > 0) reasons.Add($"Not settled {notSettledAmount:0.00} ({notSettled.Count} bill{(notSettled.Count == 1 ? "" : "s")})");
+                if (shortPaid > 0) reasons.Add($"Short paid {shortPaid:0.00}");
+
+                return new
+                {
+                    CustomerId = g.Key,
+                    CustomerName = g.Key == 0 ? null : latest.Billname,
+                    Phone = g.Key == 0 ? null : latest.Phone,
+                    BillCount = g.Count(),
+                    TotalAmount = g.Sum(x => x.Totalamount ?? 0m),
+                    PaidAmount = g.Sum(x => x.Paidamount ?? 0m),
+                    UnpaidAmount = g.Sum(x => (x.Totalamount ?? 0m) - (x.Paidamount ?? 0m)),
+                    UnpaidReason = string.Join("; ", reasons),
+                    LastBillDate = latest.Businessdate ?? latest.Datetime,
+                    LastBillAt = latest.Datetime
+                };
+            })
+            .OrderByDescending(x => x.LastBillAt)
+            .ToList();
 
         return Ok(new { status = "Success", data });
     }

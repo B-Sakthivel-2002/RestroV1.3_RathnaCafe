@@ -66,7 +66,10 @@ public class OwnerReportController : ControllerBase
         var report = await BuildAsync(request);
         if (report == null)
             return BadRequest(new { status = "Error", message = "From date must be before To date" });
-        return Ok(new { status = "Success", data = new { text = report.Value.Text, parameters = report.Value.Parameters } });
+        // Owner numbers with country code: the Sales Report page opens a WhatsApp chat (wa.me) to them.
+        var ownerNumbers = _whatsApp.Settings.OwnerReport.OwnerNumbers
+            .Select(n => _whatsApp.Normalize(n)).Where(n => !string.IsNullOrEmpty(n)).ToList();
+        return Ok(new { status = "Success", data = new { text = report.Value.Text, parameters = report.Value.Parameters, ownerNumbers } });
     }
 
     private async Task<(string[] Parameters, string Text)?> BuildAsync(SendRequest request)

@@ -581,20 +581,43 @@ export interface IShortBillForReport {
     <!-- View only: the items of a bill in the list on the left. -->
     <ng-template #billItemsTemplate>
       <div class="modal-header">
-        <h4 class="modal-title pull-left">Bill {{ viewedBill?.billId }}</h4>
+        <h4 class="modal-title pull-left">Bill {{ viewedInfo?.billnumber || viewedBill?.billId }}</h4>
         <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="billItemsModalRef?.hide()"></button>
       </div>
       <div class="modal-body">
         @if (viewedItems) {
+          @if (viewedInfo; as b) {
+            <table class="table table-sm mb-3">
+              <tbody>
+                <tr><th>Bill Id</th><td>{{ b.billid }}</td><th>Date</th><td>{{ b.datetime | date: 'dd-MM-yyyy hh:mm a' }}</td></tr>
+                <tr><th>Order Type</th><td>{{ b.orderType || '-' }}</td><th>Order No</th><td>{{ b.orderNumbers || '-' }}</td></tr>
+                <tr><th>Customer</th><td>{{ b.billname || '-' }}</td><th>Phone</th><td>{{ b.phone || '-' }}</td></tr>
+                @if (b.address) { <tr><th>Address</th><td colspan="3">{{ b.address }}</td></tr> }
+                @if (b.notes) { <tr><th>Notes</th><td colspan="3">{{ b.notes }}</td></tr> }
+                <tr><th>Bill Status</th><td class="txt-camel">{{ b.lifecyclestatus || '-' }}</td><th>Payment</th><td class="txt-camel">{{ b.status || '-' }}{{ b.paymentmode ? ' (' + b.paymentmode + ')' : '' }}</td></tr>
+                @if (b.iscomplementary) { <tr><th>Complimentary</th><td colspan="3">{{ b.complementaryreason || 'Yes' }}</td></tr> }
+              </tbody>
+            </table>
+          }
           <table class="table mb-0">
-            <thead><tr><th>Item</th><th class="text-end">Quantity</th></tr></thead>
+            <thead><tr><th>Item</th><th class="text-end">Qty</th><th class="text-end">Price</th><th class="text-end">Amount</th></tr></thead>
             <tbody>
               @for (i of viewedItems; track i.orderdetailid) {
-                <tr><td>{{ i.name }}</td><td class="text-end">{{ i.qty }}</td></tr>
+                <tr><td>{{ i.name }}</td><td class="text-end">{{ i.qty }}</td><td class="text-end">{{ i.price | number: '1.2-2' }}</td><td class="text-end">{{ i.amount | number: '1.2-2' }}</td></tr>
               } @empty {
-                <tr><td colspan="2">No items</td></tr>
+                <tr><td colspan="4">No items</td></tr>
               }
             </tbody>
+            @if (viewedInfo; as b) {
+              <tfoot>
+                <tr><td colspan="3" class="text-end">Sub Total</td><td class="text-end">{{ b.subtotal | number: '1.2-2' }}</td></tr>
+                <tr><td colspan="3" class="text-end">Tax</td><td class="text-end">{{ b.tax | number: '1.2-2' }}</td></tr>
+                <tr><td colspan="3" class="text-end">Discount</td><td class="text-end">{{ b.discount | number: '1.2-2' }}</td></tr>
+                <tr><td colspan="3" class="text-end">Extra Charges</td><td class="text-end">{{ b.extraamount | number: '1.2-2' }}</td></tr>
+                <tr><th colspan="3" class="text-end">Total</th><th class="text-end">{{ b.totalamount | number: '1.2-2' }}</th></tr>
+                <tr><td colspan="3" class="text-end">Paid</td><td class="text-end">{{ b.paidamount | number: '1.2-2' }}</td></tr>
+              </tfoot>
+            }
           </table>
         } @else {
           <p class="text-muted mb-0">Loading...</p>
@@ -1656,12 +1679,14 @@ width: 150px;
   billItemsModalRef?: BsModalRef;
   viewedBill: any = null;
   viewedItems: any[] | null = null;
+  viewedInfo: any = null;
   viewBill(bill: any, template: TemplateRef<void>): void {
     this.viewedBill = bill;
     this.viewedItems = null;
-    this.billItemsModalRef = this.modalService.show(template);
+    this.viewedInfo = null;
+    this.billItemsModalRef = this.modalService.show(template, { class: 'modal-lg' });
     this.query.getBillItems(bill.billId).subscribe({
-      next: (r: any) => { if (this.viewedBill === bill) this.viewedItems = r?.data || []; },
+      next: (r: any) => { if (this.viewedBill === bill) { this.viewedInfo = r?.bill || null; this.viewedItems = r?.data || []; } },
       error: (e: any) => {
         this.billItemsModalRef?.hide();
         this.alertService.showAlert('Error', e?.error?.message || 'Could not load the items');

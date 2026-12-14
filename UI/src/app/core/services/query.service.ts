@@ -438,6 +438,15 @@ private branchDirectory$:any;
     return this.http.post(AppSettings.apiUrl+'Bill/'+billId+'/Reopen',{ reason });
   }
 
+  // Dine-in party bills are edited in place (no reopen): their lines, then the new quantities / added items.
+  getBillEditLines(billId:number):Observable<any>{
+    return this.http.get(AppSettings.apiUrl+'Bill/'+billId+'/EditLines');
+  }
+
+  editSettledBillItems(billId:number, body:{ reason:string; lines:{ orderdetailid:number; qty:number }[]; add:{ itemid:number; qty:number }[] }):Observable<any>{
+    return this.http.post(AppSettings.apiUrl+'Bill/'+billId+'/EditItems', body);
+  }
+
   getBillForReport(paramObj:any):Observable<any>{     
       return this.http.get(AppSettings.apiUrl+'Bill/GetBillOrderReport',{params:{
         fromDate: paramObj.fromDate.toString(),
@@ -498,7 +507,8 @@ private branchDirectory$:any;
       getPaymentWiseReport(paramObj:any):Observable<any>{     
       return this.http.get(AppSettings.apiUrl+'Bill/GetPaymentWiseReport',{params:{
         fromDate: paramObj.fromDate.toString(),
-        toDate: paramObj.toDate.toString()
+        toDate: paramObj.toDate.toString(),
+        detail: paramObj.detail ? 'true' : 'false'
       }}).pipe(
         map((res:any)=>{
           return  res;
@@ -524,6 +534,11 @@ private branchDirectory$:any;
   }
 
   // Items and quantities of one bill.
+  // Tax collected by rate for a period (Tax Wise Report).
+  getTaxWiseReport(fromDate: string, toDate: string): Observable<any> {
+    return this.http.get(AppSettings.apiUrl + 'Bill/GetTaxWiseReport', { params: { fromDate, toDate } });
+  }
+
   getBillItems(billId: number): Observable<any> {
     return this.http.get(AppSettings.apiUrl + 'Bill/' + billId + '/Items');
   }
@@ -1169,6 +1184,11 @@ private branchDirectory$:any;
   // Sales report of the period to the owner's WhatsApp (numbers in appsettings).
   sendOwnerReport(fromDate: string, toDate: string, branchId?: number | null): Observable<any> {
     return this.http.post(AppSettings.apiUrl + 'OwnerReport/Send', { fromDate, toDate, branchId: branchId || null });
+  }
+
+  // Report text + owner numbers, without sending.
+  previewOwnerReport(fromDate: string, toDate: string, branchId?: number | null): Observable<any> {
+    return this.http.post(AppSettings.apiUrl + 'OwnerReport/Preview', { fromDate, toDate, branchId: branchId || null });
   }
 
   getCashDay(date: string, branchId?: number | null): Observable<any> {

@@ -34,7 +34,8 @@ import { ReportPageBase } from './report-page.base';
               <tr>
                 <td>{{ r.table }}</td><td>{{ r.floor }}</td><td class="rp-right">{{ r.seats }}</td><td class="rp-right">{{ r.sittings }}</td>
                 <td class="rp-right">{{ r.guests }}</td><td class="rp-right">{{ r.occupiedminutes }}</td><td class="rp-right">{{ r.avgminutes }}</td>
-                <td class="rp-right">{{ r.longestminutes }}</td><td>{{ r.state }}</td>
+                <td class="rp-right">{{ r.longestminutes }}</td>
+                <td>{{ r.state }}@if (r.state === 'Occupied') { <small class="text-muted"> · {{ r.freeseats }} of {{ r.seats }} seats free</small> }</td>
               </tr>
             } @empty { <tr><td colspan="9" class="text-center">No tables</td></tr> }
           </tbody>

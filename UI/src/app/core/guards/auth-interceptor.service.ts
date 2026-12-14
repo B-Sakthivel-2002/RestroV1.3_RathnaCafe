@@ -25,9 +25,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   let authReq = req;
 
   if (token) {
+    // X-Page: the screen the call came from, written to the activity log with every edit / cancel / delete.
     authReq = req.clone({
       setHeaders: {
-        Authorization: `Bearer ${token}`
+        Authorization: `Bearer ${token}`,
+        'X-Page': (router.url || '/').split('?')[0]
       }
     });
   }
