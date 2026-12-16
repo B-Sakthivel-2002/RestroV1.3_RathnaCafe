@@ -34,6 +34,7 @@ import { AppSettings, isExpressStallType } from '../core/constants/Appsettings';
 import { TypeaheadModule } from 'ngx-bootstrap/typeahead';
 import { DineinService } from '@appservices/dinein.service';
 import { LiveHubService } from '@appservices/live-hub.service';
+import { WorkPeriodService } from '@appservices/work-period.service';
 import { ApprovalDialogComponent, ApprovalResult } from '../shared/component/approval-dialog.component';
 import { ManagerApproval, ManagerPinComponent, complimentaryPinRequired } from '../shared/component/manager-pin.component';
 
@@ -430,35 +431,6 @@ export interface IShortBillForReport {
                 </div>
               </div>
 
-              @if (typeId != 1) {
-                <div class="pay-inline no-print" [class.free]="payMode === 'complementary'">
-                  <div class="pay-modes" role="group" aria-label="Payment mode">
-                    @for (m of payModes; track m.value) {
-                      <button type="button" class="btn btn-sm" [class.btn-primary]="payMode === m.value" [class.btn-outline-primary]="payMode !== m.value" [title]="m.label" [attr.aria-label]="m.label" (click)="setPayMode(m.value)">
-                        <i [class]="m.icon"></i> <span class="pm-lbl">{{ m.label }}</span>
-                      </button>
-                    }
-                  </div>
-                  @if (payMode === 'cash') {
-                    <div class="pay-detail">
-                      <input id="cashReceived" type="number" min="0" step="any" class="form-control form-control-sm" [(ngModel)]="cashReceived" placeholder="Cash received" aria-label="Cash received" />
-                      @if (cashChange !== null) {
-                        <span class="pay-change" [class.short]="cashChange < 0">{{ cashChangeText }}</span>
-                      }
-                    </div>
-                  } @else if (payMode === 'complementary') {
-                    <div class="pay-comp">
-                      <input type="text" maxlength="200" class="form-control form-control-sm" [(ngModel)]="compReason" placeholder="Reason *" aria-label="Reason for complimentary" />
-                      @if (compPin) { <app-manager-pin class="mp-inline" [inline]="true" [value]="compApproval"></app-manager-pin> }
-                    </div>
-                  } @else {
-                    <div class="pay-detail">
-                      <input id="payRef" type="text" maxlength="40" class="form-control form-control-sm" [(ngModel)]="payRef" [placeholder]="payMode === 'card' ? 'Card ref / last 4 (optional)' : 'UPI ref no. (optional)'" [attr.aria-label]="payMode === 'card' ? 'Card reference' : 'UPI reference'" />
-                    </div>
-                  }
-                </div>
-              }
-
               <div class="btn-bg">
                 <div class="row">
                   <div class="col-md-12">
@@ -491,14 +463,11 @@ export interface IShortBillForReport {
                     @if (showSettle) {
                     <button
                       class="btn btn-primary pos-pay"
-                      (click)="typeId != 1 ? settleInline() : openModal(settleTemplate, 'settle')"
+                      (click)="openSettle('settle')"
                       [disabled]="!this.isSettle || !!editDraft"
                     >
                       Settle
                     </button>
-                    }
-                    @if (typeId != 1 && isSettle && showSettle) {
-                      <button type="button" class="btn btn-link btn-sm px-1" title="Unpaid / complimentary / split payment" (click)="openModal(settleTemplate, 'settle')">More</button>
                     }
                     @if (typeId == 1) {
                       <button
@@ -512,10 +481,10 @@ export interface IShortBillForReport {
 
                     @if (typeId != 1) {
                       <button
-                        (click)="payInline(createBillDirectlyFn)"
+                        (click)="openSettle('kotBill')"
                         class="btn btn-primary"
                       >
-                        {{ payMode === 'complementary' ? 'KOT & Close Free' : 'KOT & Print Bill' }}
+                        KOT & Print Bill
                       </button>
                     }
 
@@ -780,144 +749,88 @@ export interface IShortBillForReport {
       </div>
     </ng-template>
 
+    <!-- Settle popup, the same for dine-in, take-away and home delivery: bill-wise discount (% or flat,
+         manager PIN), payment mode, cash received / balance, Free. Save closes the bill; for take-away and
+         home delivery ("KOT & Print Bill") nothing is sent until Save. -->
     <ng-template #settleTemplate>
       <div class="modal-header">
         <h4 class="modal-title pull-left">
-          {{ isPrinted ? 'Update Settle' : 'Settle' }}
+          {{ settleAction === 'kotBill' ? 'KOT & Bill' : (isPrinted ? 'Update Settle' : 'Settle') }}
         </h4>
-        <button
-          type="button"
-          class="btn-close close pull-right"
-          aria-label="Close"
-          (click)="settleModalRef?.hide()"
-        >
-          <span aria-hidden="true" class="visually-hidden">&times;</span>
-        </button>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="settleModalRef?.hide()"></button>
       </div>
-      <div class="modal-body">
-        <div class="row mb3">
-          <div class="col-md-6">
-            <label class="col-form-label">Payment Status</label>
-            <select
-              class="form-select"
-              [(ngModel)]="postBill.status"
-              (ngModelChange)="onStatusChange($event)"
-            >
-              <option value="" default>Select status</option>
-              <option value="paid">Paid</option>
-              <option value="unpaid">Unpaid</option>
-            </select>
-          </div>
-          <div class="col-md-6">
-            <label class="col-form-label">Payment Mode</label>
-            <select
-              class="form-select"
-              [(ngModel)]="postBill.paymentmode"
-              [disabled]="postBill.status !== 'paid' ? true : false"
-            >
-              <option value="" default>Select payment</option>
-              <option value="cash">Cash</option>
-              <option value="upi">UPI</option>
-              <option value="card">Card</option>
-              <option value="split">Split</option>
-            </select>
-          </div>
-        </div>
-        <div class="row mb3">
-          <div class="col-md-6">
-            <label class="col-form-label">Paid Amount</label>
-            <!-- [disabled]="postBill.status!=='paid' ? true : false "  -->
-            <input
-              type="text"
-              class="form-control"
-              [(ngModel)]="postBill.paidamount"
-              [disabled]="postBill.status == 'unpaid'"
-            />
-          </div>
-          <div class="col-md-6">
-            <label class="col-form-label">Notes </label>
-            <textarea
-              class="form-control"
-              class="form-control"
-              [(ngModel)]="postBill.notes"
-              [disabled]="postBill.status == 'unpaid'"
-            >
-            </textarea>
-          </div>
-        </div>
-        <div class="row mb3">
-          <div class="col-md-6">
-            <label class="col-form-label">Is It Complementary ?</label>
-            <div>
-              <label>
-                <input
-                  type="radio"
-                  name="iscomplementary"
-                  [value]="true"
-                  [(ngModel)]="postBill.iscomplementary"
-                  [disabled]="postBill.status == 'paid'"
-                  (click)="
-                    postBill.status = 'unpaid';
-                    postBill.paymentmode = '';
-                    postBill.paidamount = ''
-                  "
-                />
-                Yes
-              </label>
-              <label style="margin-left: 10px;">
-                <input
-                  type="radio"
-                  name="iscomplementary"
-                  [value]="false"
-                  [(ngModel)]="postBill.iscomplementary"
-                  [disabled]="postBill.status == 'paid'"
-                />
-                No
-              </label>
+      <div class="modal-body settle-pop">
+        <table class="table table-sm sp-sum">
+          <tbody>
+            <tr><td>Sub total</td><td class="text-end">{{ postBill.subTotalAmount | number:'1.2-2' }}</td></tr>
+            @if (postBill.tax) { <tr><td>Tax</td><td class="text-end">{{ postBill.tax | number:'1.2-2' }}</td></tr> }
+            @for (d of appliedDiscounts; track $index) {
+              <tr class="sp-disc"><td>{{ d.discountname }}</td><td class="text-end">- {{ d.amount | number:'1.2-2' }}</td></tr>
+            }
+            @if (postBill.extraAmount) { <tr><td>Extra charges</td><td class="text-end">{{ postBill.extraAmount | number:'1.2-2' }}</td></tr> }
+            <tr class="sp-total"><td>To collect</td><td class="text-end">₹{{ postBill.totalAmount | number:'1.2-2' }}</td></tr>
+          </tbody>
+        </table>
+
+        @if (payMode !== 'complementary') {
+          <div class="sp-sec">
+            <label class="sp-lbl" for="billDisc">Bill discount</label>
+            <div class="sp-disc-row">
+              <div class="btn-group" role="group" aria-label="Discount type">
+                <button type="button" class="btn btn-sm" [ngClass]="billDiscType === 'percentage' ? 'btn-primary' : 'btn-outline-primary'" (click)="setBillDiscType('percentage')">%</button>
+                <button type="button" class="btn btn-sm" [ngClass]="billDiscType === 'flat' ? 'btn-primary' : 'btn-outline-primary'" (click)="setBillDiscType('flat')">₹ Flat</button>
+              </div>
+              <input id="billDisc" type="number" min="0" step="any" class="form-control form-control-sm" [ngModel]="billDiscValue" (ngModelChange)="onBillDiscValue($event)"
+                     [placeholder]="billDiscType === 'percentage' ? 'Discount %' : 'Discount amount'" />
             </div>
+            @if (billDiscActive) { <app-manager-pin [value]="discApproval"></app-manager-pin> }
           </div>
-          <div class="col-md-6">
-            <label class="col-form-label">Complementary Reason</label>
-            <textarea
-              class="form-control"
-              class="form-control"
-              [(ngModel)]="postBill.complementaryreason"
-              [disabled]="!postBill.iscomplementary"
-            >
-            </textarea>
+        }
+
+        <div class="sp-sec">
+          <label class="sp-lbl">Payment mode</label>
+          <div class="pay-modes" role="group" aria-label="Payment mode">
+            @for (m of payModes; track m.value) {
+              <button type="button" class="btn btn-sm" [class.btn-primary]="payMode === m.value" [class.btn-outline-primary]="payMode !== m.value" (click)="setPayMode(m.value)">
+                <i [class]="m.icon"></i> {{ m.label }}
+              </button>
+            }
           </div>
         </div>
-        @if (compPin && postBill.iscomplementary) {
-          <app-manager-pin [value]="compApproval"></app-manager-pin>
+
+        @if (payMode === 'cash' || splitOther(payMode)) {
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="sp-lbl" for="spCash">{{ firstLabel(payMode) }}</label>
+              <input id="spCash" type="number" min="0" step="any" class="form-control" [ngModel]="cashReceived" (ngModelChange)="onCashTyped(payMode, $event)" (keyup.enter)="saveSettlePopup()" />
+            </div>
+            @if (splitOther(payMode)) {
+              <div class="col-6">
+                <label class="sp-lbl" for="spOther">{{ splitOther(payMode) }} amount</label>
+                <input id="spOther" type="number" min="0" step="any" class="form-control" [ngModel]="otherPaid" (ngModelChange)="onOtherTyped($event)" />
+              </div>
+            }
+          </div>
+          @if (balanceFor(payMode); as b) {
+            <div class="pay-balance mt-2" [class.short]="b.value < 0">{{ balanceText(b.value, payMode) }}</div>
+          }
+        } @else if (payMode === 'complementary') {
+          <label class="sp-lbl" for="spComp">Reason for free bill *</label>
+          <input id="spComp" type="text" maxlength="200" class="form-control" [(ngModel)]="compReason" />
+          @if (compPin) { <app-manager-pin [value]="compApproval"></app-manager-pin> }
+        } @else {
+          <label class="sp-lbl" for="spRef">{{ payMode === 'card' ? 'Card ref / last 4' : 'UPI ref no.' }} (optional)</label>
+          <input id="spRef" type="text" maxlength="40" class="form-control" [(ngModel)]="payRef" />
         }
+
+        <label class="sp-lbl" for="spNotes">Notes (optional)</label>
+        <input id="spNotes" type="text" maxlength="200" class="form-control" [(ngModel)]="payNotes" />
       </div>
       <div class="modal-footer">
-        <!-- {{localDiscount.id}} -->
-        <!-- {{postBill.isComplementary }} {{postBill.status}}
-         {{ (postBill.status == 'paid' && !(postBill.paidamount && postBill.paymentmode))}} -->
-        <button
-          type="submit"
-          class="btn btn-primary"
-          [disabled]="
-            (postBill.status == 'paid' &&
-              !(postBill.paidamount && postBill.paymentmode)) ||
-            (postBill.status == 'unpaid' && !postBill.iscomplementary) ||
-            postBill.status == '' ||
-            (compPin && postBill.iscomplementary && !(compApproval.approverId && compApproval.pin))
-          "
-          (click)="saveSettle()"
-        >
-          Save
+        <button type="button" class="btn btn-primary" [disabled]="settleBusy" (click)="saveSettlePopup()">
+          {{ settleAction === 'kotBill' ? 'Save, KOT & Close Bill' : 'Save & Close Bill' }}
         </button>
-
-        <button
-          type="button"
-          class="btn btn-secondary"
-          data-bs-dismiss="modal"
-          (click)="settleModalRef?.hide()"
-        >
-          Close
-        </button>
+        <button type="button" class="btn btn-secondary" (click)="settleModalRef?.hide()">Cancel</button>
       </div>
     </ng-template>
   `,
@@ -931,28 +844,27 @@ export interface IShortBillForReport {
     .view-btn { border: 0; background: none; padding: 0; color: var(--rp-primary); }
     .bill-end { display: flex; gap: 8px; margin-left: auto; }
     .bill-tools .tool-txt { padding: 4px 10px; font-size: var(--rp-fs-sm); }
-    .pay-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 15px; border-top: 1px solid var(--rp-border); background: var(--rp-surface-alt); }
     .pay-modes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .pay-label, .pay-detail label { font-size: var(--rp-fs-xs); color: var(--rp-text-muted); margin: 0 4px 0 0; }
-    .pay-detail { display: flex; align-items: center; gap: 8px; flex: 1 1 140px; min-width: 0; }
-    .pay-detail .form-control { width: 100%; max-width: 200px; }
-    .pay-change { font-weight: 600; color: var(--rp-success); }
-    .pay-change.short { color: var(--rp-danger); }
+    .pay-modes .btn { padding: 4px 10px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+    /* Settle popup */
+    .settle-pop .sp-sum { margin-bottom: 10px; }
+    .settle-pop .sp-sum td { padding: 2px 4px; border: 0; }
+    .settle-pop .sp-disc td { color: var(--rp-success); }
+    .settle-pop .sp-total td { font-size: 1.2rem; font-weight: 700; border-top: 1px solid var(--rp-border); padding-top: 6px; }
+    .settle-pop .sp-sec { margin-bottom: 10px; }
+    .settle-pop .sp-lbl { display: block; font-size: var(--rp-fs-sm); font-weight: 600; margin: 8px 0 4px; }
+    .settle-pop .sp-disc-row { display: flex; gap: 8px; align-items: center; }
+    .settle-pop .sp-disc-row .form-control { max-width: 180px; }
+    .settle-pop .pay-modes .btn { margin: 0; }
+    /* Balance to hand back (green) or amount still short (red), highlighted so the cashier sees it. */
+    .pay-balance { font-weight: 700; color: var(--rp-success); background: color-mix(in srgb, var(--rp-success) 14%, transparent); border: 1px solid var(--rp-success); border-radius: 6px; padding: 3px 10px; white-space: nowrap; }
+    .pay-balance { display: inline-block; font-size: 1.15rem; padding: 6px 14px; }
+    .pay-balance.short { color: var(--rp-danger); border-color: var(--rp-danger); background: color-mix(in srgb, var(--rp-danger) 12%, transparent); }
     .ls[data-kot] { box-shadow: inset 4px 0 0 var(--kot-c); }
     .ls[data-kot='kitchen'] { --kot-c: var(--rp-seat-ordered); }
     .ls[data-kot='ready'] { --kot-c: var(--rp-seat-ready); }
     .ls[data-kot='served'] { --kot-c: var(--rp-seat-served); }
     .line-cancel { border: 0; background: none; padding: 0 0 0 6px; color: var(--rp-danger); line-height: 1; vertical-align: middle; }
-    /* One row: Cash / Card / UPI / Free + the detail field(s). */
-    .pay-inline { flex-wrap: nowrap; }
-    .pay-modes { flex: none; flex-wrap: nowrap; }
-    .pay-modes .btn { margin: 0; padding: 4px 10px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
-    .pay-detail { flex: 1 1 0; }
-    .pay-detail .form-control { max-width: none; }
-    /* Free (complimentary): reason, manager and PIN on their own row below the buttons. */
-    .pay-inline.free { flex-wrap: wrap; }
-    .pay-comp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; flex: 1 1 100%; min-width: 0; }
-    .pay-comp > input:only-child { grid-column: 1 / -1; }
     /* Same band as the tool row above (.mini-tab): same left edge, background and divider. */
     .auto-disc { list-style: none; margin: 0 0 4px; padding: 0; }
     .auto-disc li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--rp-border); font-size: var(--rp-fs-sm); }
@@ -991,6 +903,7 @@ export class OrderComponent implements OnInit {
     private changeDetectRef: ChangeDetectorRef,
     private dinein: DineinService,
     private hub: LiveHubService,
+    private wp: WorkPeriodService,
   ) {}
 
   // ---- Dine-in: KOT status of each sent item, shown as a coloured strip at the start of its row.
@@ -1396,40 +1309,107 @@ export class OrderComponent implements OnInit {
   compPin = true;
   compApproval: ManagerApproval = { approverId: null, pin: '' };
 
-  saveSettle(): void {
-    const save = () => {
-      this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill();
-      this.settleModalRef?.hide();
-    };
-    if (!(this.compPin && this.postBill.iscomplementary)) { save(); return; }
-    this.dinein.verifyPin(this.compApproval.approverId!, this.compApproval.pin).subscribe({
-      next: () => save(),
-      error: (e: any) => this.alertService.showAlert('Manager approval', e?.error?.message || 'Wrong PIN'),
+  // ---- Settle popup (dine-in, take-away, home delivery) ----
+  /** 'settle': settle the bill on screen; 'kotBill': take-away / delivery, send the KOT and close the bill on Save. */
+  settleAction: 'settle' | 'kotBill' = 'settle';
+  settleBusy = false;
+  private settleSaved = false;
+  payNotes = '';
+  /** Bill-wise discount: % of the bill amount (after tax) or a flat amount; needs a manager's PIN. */
+  billDiscType: 'percentage' | 'flat' = 'percentage';
+  billDiscValue: number | null = null;
+  /** True once the cashier types a discount; until then an existing bill keeps its own discount. */
+  private billDiscTouched = false;
+  discApproval: ManagerApproval = { approverId: null, pin: '' };
+
+  get billDiscActive(): boolean {
+    return this.payMode !== 'complementary' && (Number(this.billDiscValue) || 0) > 0;
+  }
+
+  openSettle(action: 'settle' | 'kotBill'): void {
+    if (action === 'kotBill') {
+      // Same check as sending the order: the last order must be new and have items.
+      const last = this.postBill.orders[this.postBill.orders.length - 1];
+      if (!last || last.orderid || !(last.orderdetail || []).length) {
+        this.alertService.showAlert('Failed', 'Please select items to add to the order');
+        return;
+      }
+    }
+    this.settleAction = action;
+    this.settleSaved = false;
+    this.settleBusy = false;
+    this.setPayMode('cash');
+    this.payNotes = '';
+    this.billDiscType = 'percentage';
+    this.billDiscValue = null;
+    this.billDiscTouched = false;
+    this.discApproval = { approverId: null, pin: '' };
+    this.compApproval = { approverId: null, pin: '' };
+    complimentaryPinRequired(this.dinein).subscribe({ next: (v) => (this.compPin = v) });
+    this.calculatetotalprice();
+    this.settleModalRef = this.modalService.show(this.settleTemplate, { ignoreBackdropClick: true });
+    // Closed without saving: the discount typed in the popup is dropped again.
+    this.settleModalRef.onHidden?.subscribe(() => {
+      if (!this.settleSaved && this.billDiscTouched) {
+        this.billDiscValue = null;
+        this.billDiscTouched = false;
+        this.calculatetotalprice();
+      }
     });
   }
 
-  private compApprovalBody(): { approverid: number | null; approverpin: string | null } {
-    return this.postBill.iscomplementary
-      ? { approverid: this.compApproval.approverId, approverpin: this.compApproval.pin }
-      : { approverid: null, approverpin: null };
+  setBillDiscType(type: 'percentage' | 'flat'): void {
+    this.billDiscType = type;
+    if (this.billDiscValue != null) this.onBillDiscValue(this.billDiscValue);
   }
 
-  onStatusChange(newStatus: string) {
-    console.log('Status changed:', newStatus);
+  onBillDiscValue(v: any): void {
+    this.billDiscValue = v === '' || v === null || isNaN(Number(v)) ? null : Number(v);
+    this.billDiscTouched = true;
+    this.calculatetotalprice();
+  }
 
-    if (newStatus === 'paid') {
-      this.postBill.lifecycleStatus = 'finalized';
-      this.postBill.iscomplementary = false;
-      this.postBill.complementaryreason = '';
-      this.postBill.paidamount = this.postBill.billAmount; // auto set full payment
-    }
+  /** Discount sent with the bill: nothing (keep the bill's own) until the cashier types one; 0 removes it. */
+  private billDiscBody(): { billdiscounttype: string | null; billdiscountvalue: number | null } {
+    if (!this.billDiscTouched) return { billdiscounttype: null, billdiscountvalue: null };
+    if (this.postBill.iscomplementary) return { billdiscounttype: null, billdiscountvalue: 0 };
+    return { billdiscounttype: this.billDiscType, billdiscountvalue: Number(this.billDiscValue) || 0 };
+  }
 
-    if (newStatus === 'unpaid') {
-      this.postBill.lifecycleStatus = 'complementary';
-      this.postBill.iscomplementary = true;
-      this.postBill.complementaryreason = '';
-      this.postBill.paidamount = 0;
+  // Checks discount and payment, then (with the manager's PIN checked first) closes the bill.
+  saveSettlePopup(): void {
+    if (this.settleBusy) return;
+    const close = () => {
+      const typed = this.payNotes.trim();
+      if (typed) this.postBill.notes = this.postBill.notes ? `${this.postBill.notes} | ${typed}` : typed;
+      this.settleSaved = true;
+      this.settleBusy = true;
+      this.settleModalRef?.hide();
+      if (this.settleAction === 'kotBill') this.createBillDirectly();
+      else this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill();
+    };
+    if (!this.billDiscActive) { this.payInline(close); return; }
+    const value = Number(this.billDiscValue);
+    if (this.billDiscType === 'percentage' && value > 100) {
+      this.alertService.showAlert('Discount', 'The discount cannot be more than 100%');
+      return;
     }
+    if (!this.discApproval.approverId || !this.discApproval.pin) {
+      this.alertService.showAlert('Discount', 'A discount needs a manager: choose the manager and enter the PIN');
+      return;
+    }
+    this.settleBusy = true;
+    this.dinein.verifyPin(this.discApproval.approverId, this.discApproval.pin).subscribe({
+      next: () => { this.settleBusy = false; this.payInline(close); },
+      error: (e: any) => { this.settleBusy = false; this.alertService.showAlert('Manager approval', e?.error?.message || 'Wrong PIN'); },
+    });
+  }
+
+  // Manager approval sent with the bill: for a complimentary bill, or for a bill-wise discount.
+  private compApprovalBody(): { approverid: number | null; approverpin: string | null } {
+    if (this.postBill.iscomplementary) return { approverid: this.compApproval.approverId, approverpin: this.compApproval.pin };
+    if (this.billDiscActive) return { approverid: this.discApproval.approverId, approverpin: this.discApproval.pin };
+    return { approverid: null, approverpin: null };
   }
 
   print() {
@@ -2262,11 +2242,13 @@ width: 150px;
       subtotal: this.postBill.subTotalAmount,
       paidamount: this.postBill.paidamount ? this.postBill.paidamount : null,
       paymentmode: this.postBill.paymentmode ? this.postBill.paymentmode : null,
+      firstpart: this.firstPartForSave,
       status: this.postBill.status,
       notes: this.postBill.notes,
       iscomplementary: this.postBill.iscomplementary,
       complementaryreason: this.postBill.complementaryreason,
       ...this.compApprovalBody(),
+      ...this.billDiscBody(),
     };
 
     createBillObj.orderids = this.postBill.orders
@@ -2333,12 +2315,14 @@ width: 150px;
       lifecycleStatus: this.postBill.lifecycleStatus,
       paidamount: this.postBill.paidamount ? this.postBill.paidamount : null,
       paymentmode: this.postBill.paymentmode ? this.postBill.paymentmode : null,
+      firstpart: this.firstPartForSave,
       status: this.postBill.status,
       notes: this.postBill.notes,
       iscomplementary: this.postBill.iscomplementary,
       complementaryreason: this.postBill.complementaryreason,
       orderids: [],
       ...this.compApprovalBody(),
+      ...this.billDiscBody(),
     };
 
     updateBillObj.orderids = this.postBill.orders
@@ -2406,9 +2390,16 @@ width: 150px;
     this.inputComment = '';
     this.payMode = 'cash';
     this.cashReceived = null;
+    this.otherPaid = null;
+    this.otherTouched = false;
     this.payRef = '';
     this.compReason = '';
     this.compApproval = { approverId: null, pin: '' };
+    this.payNotes = '';
+    this.billDiscValue = null;
+    this.billDiscTouched = false;
+    this.discApproval = { approverId: null, pin: '' };
+    this.settleBusy = false;
     this.isPrinted = false;
     this.updateBillId = -1;
     this.isSettle = false;
@@ -2466,7 +2457,7 @@ width: 150px;
           this.isKOT = false;
           this.calculatetotalprice();
           if (this.isPrinted && this.typeId == 1) {
-            this.openModal(this.settleTemplate, 'settle');
+            this.openSettle('settle');
           }
           this.changeDetectRef.detectChanges();
         } else if (typeId == 1 && !this.partyId && !this.selectedcustomerid && !this.selectedcustomername?.trim()) {
@@ -2634,7 +2625,7 @@ width: 150px;
   async calculatetotalprice() {
     if (this.hasUnsentOrder() || !this.savedTotals) {
       this.previewTotals();
-    } else if (this.postBill.discountFlag) {
+    } else if (this.postBill.discountFlag || this.billDiscActive) {
       this.calc$.next();
     } else {
       this.applyCalc(this.savedTotals);
@@ -2704,6 +2695,16 @@ width: 150px;
       discountTotal += custom;
       applied.push({ discountname: 'Custom', amount: custom });
     }
+    // Bill-wise discount (Settle popup), on the bill amount after tax, as the API.
+    if (this.billDiscActive && billAmount > 0) {
+      const v = Number(this.billDiscValue);
+      const pct = this.billDiscType === 'percentage';
+      const amount = pct ? (billAmount * Math.min(v, 100)) / 100 : v;
+      if (amount > 0) {
+        discountTotal += amount;
+        applied.push({ discountname: pct ? `Bill discount ${v}%` : 'Bill discount', amount: parseFloat(amount.toFixed(2)) });
+      }
+    }
     discountTotal = Math.min(discountTotal, Math.max(billAmount, 0));
     localtotalprice -= discountTotal;
     this.postBill.discount = parseFloat(discountTotal.toFixed(2));
@@ -2736,6 +2737,7 @@ width: 150px;
     this.postBill.totalAmount = total;
     this.postBill.billAmount = total;
     this.postBill.paidamount = total;
+    this.followTotal();
     this.changeDetectRef.markForCheck();
   }
 
@@ -2744,6 +2746,8 @@ width: 150px;
       orderIds: (this.postBill.orders || []).filter((o: any) => o.orderid > 0).map((o: any) => o.orderid),
       discountId: null,
       customDiscount: null,
+      billDiscountType: this.billDiscActive ? this.billDiscType : null,
+      billDiscountValue: this.billDiscActive ? Number(this.billDiscValue) : null,
     };
     const discountObject = this.discountList[this.postBill.discountIndex];
     if (discountObject) {
@@ -2765,7 +2769,15 @@ width: 150px;
     this.postBill.totalAmount = data.total;
     this.postBill.billAmount = data.total;
     this.postBill.paidamount = data.total;
+    this.followTotal();
     this.changeDetectRef.detectChanges();
+  }
+
+  // When the total changes (discount typed), the untouched second part of a two-mode payment follows it.
+  private followTotal(): void {
+    if (this.splitOther(this.payMode) && !this.otherTouched && this.cashReceived != null) {
+      this.onCashTyped(this.payMode, this.cashReceived);
+    }
   }
 
   async removeOrderList(Obj: any) {
@@ -2816,16 +2828,25 @@ width: 150px;
     { value: 'cash', label: 'Cash', icon: 'pi pi-wallet' },
     { value: 'card', label: 'Card', icon: 'pi pi-credit-card' },
     { value: 'upi', label: 'UPI', icon: 'pi pi-mobile' },
+    { value: 'cash_upi', label: 'Cash+UPI', icon: 'pi pi-wallet' },
+    { value: 'cash_card', label: 'Cash+Card', icon: 'pi pi-wallet' },
+    { value: 'upi_card', label: 'UPI+Card', icon: 'pi pi-mobile' },
     { value: 'complementary', label: 'Free', icon: 'pi pi-gift' },
   ];
   payMode = 'cash';
   cashReceived: number | null = null;
+  /** The UPI / card part of a Cash + UPI / Cash + Card payment. */
+  otherPaid: number | null = null;
+  /** True once the cashier types the UPI / card part; until then it follows the cash (bill minus cash). */
+  private otherTouched = false;
   payRef = '';
   compReason = '';
 
   setPayMode(mode: string) {
     this.payMode = mode;
     this.cashReceived = null;
+    this.otherPaid = null;
+    this.otherTouched = false;
     this.payRef = '';
     this.compReason = '';
     if (mode === 'complementary') {
@@ -2834,9 +2855,7 @@ width: 150px;
     }
   }
 
-  readonly createBillDirectlyFn = () => this.createBillDirectly();
-
-  // Panel payment, then next(). "Free" = complimentary: needs a reason and (when set) a manager's PIN,
+  // Popup payment, then next(). "Free" = complimentary: needs a reason and (when set) a manager's PIN,
   // checked here first and again by the API.
   payInline(next: () => void): void {
     if (this.payMode !== 'complementary') {
@@ -2862,42 +2881,126 @@ width: 150px;
     });
   }
 
-  // Change to hand back (negative = customer paid too little); null until an amount is typed.
-  get cashChange(): number | null {
-    if (this.cashReceived === null || (this.cashReceived as any) === '') return null;
-    return Math.round((Number(this.cashReceived) - Number(this.postBill.totalAmount || 0)) * 100) / 100;
+  // Two-mode payments: [first mode, second mode] as shown to the cashier, and the mode saved on the bill.
+  private readonly splitModes: Record<string, { first: string; second: string; saved: string }> = {
+    cash_upi: { first: 'Cash', second: 'UPI', saved: 'cash+upi' },
+    cash_card: { first: 'Cash', second: 'Card', saved: 'cash+card' },
+    upi_card: { first: 'UPI', second: 'Card', saved: 'upi+card' },
+  };
+
+  /** Second mode ('UPI' / 'Card') of a two-mode payment, '' for any other mode. */
+  splitOther(mode: string): string {
+    return this.splitModes[mode]?.second ?? '';
   }
 
-  get cashChangeText(): string {
-    const c = this.cashChange ?? 0;
-    return c < 0 ? 'Short by ' + (-c).toFixed(2) : 'Change ' + c.toFixed(2);
+  /** Label of the first amount box: 'Cash received', or 'UPI amount' for UPI + Card. */
+  firstLabel(mode: string): string {
+    const first = this.splitModes[mode]?.first;
+    return !first || first === 'Cash' ? 'Cash received' : first + ' amount';
   }
 
-  // Puts the panel's payment on the bill as paid. Returns false (with a message) when the cash is short.
-  applyInlinePayment(): boolean {
-    const change = this.payMode === 'cash' ? this.cashChange : null;
-    if (change !== null && change < 0) {
-      this.alertService.showAlert('Payment', 'Cash received is less than the bill amount');
-      return false;
+  /** The payment mode saved on the bill: 'cash+upi' / 'cash+card' / 'upi+card' for a split, else the mode itself. */
+  private splitSavedMode(mode: string): string {
+    return this.splitModes[mode]?.saved ?? mode;
+  }
+
+  /** First part sent with the bill: only for a two-mode bill. */
+  private get firstPartForSave(): number | null {
+    return /^(cash\+upi|cash\+card|upi\+card)$/.test(this.postBill.paymentmode || '') ? (this.postBill.firstpart ?? null) : null;
+  }
+
+  private amt(v: any): number | null {
+    return v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v);
+  }
+
+  private round2(v: number): number {
+    return Math.round(v * 100) / 100;
+  }
+
+  // First amount typed (cash, or UPI for UPI + Card): the second part follows as "bill minus first"
+  // until the cashier edits it.
+  onCashTyped(mode: string, v: any) {
+    this.cashReceived = v;
+    if (!this.splitOther(mode) || this.otherTouched) return;
+    const first = this.amt(v);
+    this.otherPaid = first === null ? null : Math.max(this.round2(Number(this.postBill.totalAmount || 0) - first), 0);
+  }
+
+  onOtherTyped(v: any) {
+    this.otherPaid = v;
+    this.otherTouched = true;
+  }
+
+  // Amount received minus the bill: positive = balance to hand back, negative = still short.
+  // Null for card / UPI only, or until an amount is typed. Wrapped so a balance of 0 still shows.
+  balanceFor(mode: string): { value: number } | null {
+    const split = !!this.splitOther(mode);
+    if (mode !== 'cash' && !split) return null;
+    const first = this.amt(this.cashReceived);
+    const other = split ? this.amt(this.otherPaid) : null;
+    if (first === null && other === null) return null;
+    return { value: this.round2((first || 0) + (other || 0) - Number(this.postBill.totalAmount || 0)) };
+  }
+
+  // UPI + Card has no cash to hand back: more than the bill is shown as "More than bill".
+  balanceText(b: number, mode: string): string {
+    if (b < 0) return 'Short by ₹' + (-b).toFixed(2);
+    return mode === 'upi_card' && b > 0 ? 'More than bill by ₹' + b.toFixed(2) : 'Balance ₹' + b.toFixed(2);
+  }
+
+  // Checks the amounts cover the bill and gives the note saved on the bill. Returns null (after a
+  // message) when they do not. A two-mode payment is saved as mode 'cash+upi' / 'cash+card' / 'upi+card'
+  // with the first mode's part (bill minus the second part; for cash, the cash kept) in
+  // postBill.firstpart, so the payment-wise report can count each part under its own mode.
+  private cashPaymentNote(mode: string): string | null {
+    const split = this.splitModes[mode];
+    const b = this.balanceFor(mode);
+    this.postBill.firstpart = null;
+    if (split && b === null) {
+      this.alertService.showAlert('Payment', `Enter the ${split.first} and ${split.second} amounts`);
+      return null;
     }
+    const total = Number(this.postBill.totalAmount || 0);
+    const otherAmt = this.amt(this.otherPaid) || 0;
+    if (split && otherAmt > total) {
+      this.alertService.showAlert('Payment', `${split.second} amount is more than the bill amount`);
+      return null;
+    }
+    if (b !== null && b.value < 0) {
+      this.alertService.showAlert('Payment', `Amount received is short by ${(-b.value).toFixed(2)}`);
+      return null;
+    }
+    if (mode === 'upi_card' && b !== null && b.value > 0) {
+      this.alertService.showAlert('Payment', `UPI + Card is more than the bill by ${b.value.toFixed(2)}`);
+      return null;
+    }
+    if (split) this.postBill.firstpart = this.round2(total - otherAmt);
+    if (b === null) return '';
+    const first = (this.amt(this.cashReceived) || 0).toFixed(2);
+    const change = split?.first === 'Cash' || mode === 'cash' ? `, change ${b.value.toFixed(2)}` : '';
+    return split
+      ? `${split.first} ${first} + ${split.second} ${otherAmt.toFixed(2)}${change}`
+      : `Cash received ${first}${change}`;
+  }
+
+  // Puts the popup's payment on the bill as paid. Returns false (with a message) when the amount is short.
+  applyInlinePayment(): boolean {
+    const cashNote = this.cashPaymentNote(this.payMode);
+    if (cashNote === null) return false;
     const ref = (this.payRef || '').trim();
     this.postBill.lifecycleStatus = 'finalized';
     this.postBill.status = 'paid';
     this.postBill.iscomplementary = false;
     this.postBill.complementaryreason = '';
-    this.postBill.paymentmode = this.payMode;
+    this.postBill.paymentmode = this.splitSavedMode(this.payMode);
     this.postBill.paidamount = this.postBill.totalAmount;
     this.postBill.notes =
-      change !== null
-        ? `Cash received ${Number(this.cashReceived).toFixed(2)}, change ${change.toFixed(2)}`
+      cashNote
+        ? cashNote
         : ref
           ? `${this.payMode === 'card' ? 'Card' : 'UPI'} ref ${ref}`
           : '';
     return true;
-  }
-
-  settleInline() {
-    this.payInline(() => (this.updateBillId > 0 ? this.updateNewBill(this.updateBillId) : this.setNewBill()));
   }
 
   createBillDirectly() {
@@ -2995,9 +3098,15 @@ width: 150px;
     this.miniTabOption[key] = !getTabOption;
   }
 
-  getOrderReport(fromDate: Date, toDate: Date, status: any) {
+  async getOrderReport(fromDate: Date, toDate: Date, status: any) {
     let convertFromDate = fromDate.toISOString().split('T')[0];
     let convertToDate = toDate.toISOString().split('T')[0];
+    // MakeworkPeriodOpen: "today" is the open work period's date, so its bills stay listed after midnight.
+    const wpDate = await this.wp.keepOpenDate();
+    if (wpDate) {
+      convertFromDate = wpDate;
+      convertToDate = wpDate;
+    }
 
     let getObject = {
       fromDate: convertFromDate,

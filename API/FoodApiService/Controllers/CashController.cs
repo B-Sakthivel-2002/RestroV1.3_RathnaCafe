@@ -59,15 +59,13 @@ public class CashController : ControllerBase
         public string? Notes { get; set; }
     }
 
-    private static DateOnly Today => DateOnly.FromDateTime(DateHelper.GetBusinessDate(DateTime.Now));
-
     // One business day: drawer, entries, sales from bills and the totals.
     [HttpGet("Day")]
     public async Task<IActionResult> GetDay([FromQuery] DateOnly? date = null, [FromQuery] int? branchId = null)
     {
         var tenant = await _tenant.GetAsync();
         int branch = tenant.ResolveBranch(branchId);
-        var day = date ?? Today;
+        var day = date ?? await _context.BusinessDayAsync(branch);
 
         var drawer = await _context.CashDays.AsNoTracking().FirstOrDefaultAsync(d => d.Branchid == branch && d.Bizdate == day);
         var entries = await _context.CashEntries.AsNoTracking()
@@ -113,7 +111,7 @@ public class CashController : ControllerBase
 
         var tenant = await _tenant.GetAsync();
         int branch = tenant.ResolveBranch(request.BranchId);
-        var day = request.Date ?? Today;
+        var day = request.Date ?? await _context.BusinessDayAsync(branch);
 
         var drawer = await _context.CashDays.FirstOrDefaultAsync(d => d.Branchid == branch && d.Bizdate == day);
         if (drawer == null)
@@ -152,7 +150,7 @@ public class CashController : ControllerBase
         int branch = tenant.ResolveBranch(request.BranchId);
         var entry = new CashEntry
         {
-            Bizdate = request.Date ?? Today,
+            Bizdate = request.Date ?? await _context.BusinessDayAsync(branch),
             Entrytype = type,
             Category = category,
             Amount = Math.Round(request.Amount, 2),

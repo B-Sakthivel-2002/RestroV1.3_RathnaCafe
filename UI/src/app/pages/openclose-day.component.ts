@@ -8,6 +8,7 @@ import { StateService } from '@appservices/state.service';
 import { ReactiveFormsModule } from '@angular/forms';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { WorkPeriodService } from '@appservices/work-period.service';
 
 @Component({
   selector: 'app-openclose-day',
@@ -121,6 +122,7 @@ export class OpencloseDayComponent implements OnInit {
     private alertService: AlertService,
     private stateService: StateService,
     private router:Router,
+    private wp: WorkPeriodService,
   ) {}
 
   ngOnInit(): void {
@@ -180,6 +182,7 @@ export class OpencloseDayComponent implements OnInit {
     this.query.getOpenCloseDay().subscribe({
       next: (res: any) => {
         this.openCloseDayList = res.data;
+        this.wp.refresh(); // top menu shows the new work period date
         console.log(res, 'result-getopenclose');
       },
       error: (err: any) => {

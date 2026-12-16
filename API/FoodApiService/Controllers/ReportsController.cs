@@ -78,35 +78,77 @@ public class ReportsController : ControllerBase
     // ================================================================ cancelled bills
 
     [HttpGet("CancelledBills")]
-    public async Task<IActionResult> CancelledBills(DateTime? fromDate, DateTime? toDate, int? branchId = null)
+    // Filters: order type and captain (the party's captain, else the order's waiter).
+    // Also returns the captains for the dropdown and the total of each order type.
+    public async Task<IActionResult> CancelledBills(DateTime? fromDate, DateTime? toDate, int? branchId = null,
+        int? orderTypeId = null, int? captainId = null)
     {
         var tenant = await _tenant.GetAsync();
-        var (from, to) = Days(fromDate, toDate);
-        var bills = await BillsIn(tenant, from, to, branchId)
+        var (dayFrom, dayTo) = Days(fromDate, toDate);
+        var bills = await BillsIn(tenant, dayFrom, dayTo, branchId)
             .Where(b => b.Lifecyclestatus == BillLifecycle.Cancelled)
             .OrderByDescending(b => b.Cancelledat ?? b.Datetime)
             .ToListAsync();
-        var users = await UserNamesAsync(bills.Select(b => b.Cancelledby).Concat(bills.Select(b => b.CreatedBy)));
+        var billIds = bills.Select(b => b.Billid).ToList();
+        var orders = (await _context.Billdetails.AsNoTracking().Where(d => billIds.Contains(d.Billid))
+                .Select(d => new
+                {
+                    d.Billid,
+                    d.Orderid,
+                    d.Order.Ordertypeid,
+                    CaptainId = d.Order.Partyid != null
+                        ? _context.Parties.Where(p => p.Partyid == d.Order.Partyid).Select(p => p.Captainid).FirstOrDefault() ?? d.Order.Waiterid
+                        : d.Order.Waiterid
+                }).ToListAsync())
+            .GroupBy(o => o.Billid)
+            .ToDictionary(g => g.Key, g => new
+            {
+                OrderIds = g.Select(o => o.Orderid).Distinct().OrderBy(o => o).ToList(),
+                Type = g.OrderBy(o => o.Orderid).Select(o => o.Ordertypeid).FirstOrDefault(),
+                Captain = g.OrderBy(o => o.Orderid).Select(o => (int?)o.CaptainId).FirstOrDefault(c => c > 0)
+            });
+        var users = await UserNamesAsync(bills.Select(b => b.Cancelledby).Concat(bills.Select(b => b.CreatedBy))
+            .Concat(orders.Values.Select(o => o.Captain)));
         var branches = await BranchNamesAsync(tenant);
         var types = await OrderTypeNamesAsync();
-        var billTypes = await BillOrderTypesAsync(bills.Select(b => b.Billid).ToList());
 
-        var data = bills.Select(b => new
+        // Captain dropdown: every captain on the period's cancelled bills, before the filters.
+        var captains = orders.Values.Where(o => o.Captain != null).Select(o => o.Captain!.Value).Distinct()
+            .Select(id => new { id, name = users.GetValueOrDefault(id) ?? $"User {id}" }).OrderBy(c => c.name).ToList();
+
+        var data = bills.Select(b =>
         {
-            b.Billid,
-            b.Billnumber,
-            b.Datetime,
-            b.Businessdate,
-            branch = b.Branchid is int br ? branches.GetValueOrDefault(br) : null,
-            ordertype = billTypes.GetValueOrDefault(b.Billid) is int t ? types.GetValueOrDefault(t) : null,
-            amount = b.Totalamount ?? 0m,
-            b.Paymentmode,
-            billedby = b.CreatedBy is int c ? users.GetValueOrDefault(c) : null,
-            reason = b.Cancelreason,
-            cancelledby = b.Cancelledby is int u ? users.GetValueOrDefault(u) : null,
-            b.Cancelledat
-        }).ToList();
-        return Ok(new { status = "Success", data, summary = new { count = data.Count, amount = data.Sum(x => x.amount) } });
+            var o = orders.GetValueOrDefault(b.Billid);
+            return new
+            {
+                b.Billid,
+                b.Billnumber,
+                orderids = o == null ? "" : string.Join(", ", o.OrderIds),
+                b.Datetime,
+                b.Businessdate,
+                branch = b.Branchid is int br ? branches.GetValueOrDefault(br) : null,
+                ordertypeid = o?.Type,
+                ordertype = o?.Type is int t ? types.GetValueOrDefault(t) : null,
+                billtype = b.Iscomplementary == true ? "Non Chargeable Bill" : "Chargeable Bill",
+                orderprice = b.Subtotal ?? 0m,
+                captainid = o?.Captain,
+                captain = o?.Captain is int cp ? users.GetValueOrDefault(cp) : null,
+                amount = b.Totalamount ?? 0m,
+                b.Paymentmode,
+                billedby = b.CreatedBy is int c ? users.GetValueOrDefault(c) : null,
+                reason = b.Cancelreason,
+                cancelledby = b.Cancelledby is int u ? users.GetValueOrDefault(u) : null,
+                b.Cancelledat
+            };
+        })
+        .Where(x => orderTypeId is not > 0 || x.ordertypeid == orderTypeId)
+        .Where(x => captainId is not > 0 || x.captainid == captainId)
+        .ToList();
+
+        var byType = data.GroupBy(x => x.ordertypeid)
+            .Select(g => new { name = g.Key is int t ? types.GetValueOrDefault(t) ?? $"Type {t}" : "Other", count = g.Count(), amount = g.Sum(x => x.amount) })
+            .OrderBy(x => x.name).ToList();
+        return Ok(new { status = "Success", data, captains, byType, summary = new { count = data.Count, amount = data.Sum(x => x.amount) } });
     }
 
     // ================================================================ discount bills
@@ -513,6 +555,7 @@ public class ReportsController : ControllerBase
         [DineinEvents.ItemCancelled] = "Item cancelled",
         [DineinEvents.PaymentModeChanged] = "Payment mode changed",
         [DineinEvents.ComplimentaryApproved] = "Complimentary approved",
+        [DineinEvents.BillDiscountApproved] = "Bill discount approved",
         [DineinEvents.SeatMoved] = "Seat moved",
         [DineinEvents.SeatTransferred] = "Seat transferred",
         [DineinEvents.SeatReleased] = "Seat released",
@@ -741,6 +784,97 @@ public class ReportsController : ControllerBase
                 latepercent = Pct(data.Count(x => x.late), timed.Count)
             }
         });
+    }
+
+    // ================================================================ item wise sales
+
+    // Item Wise Sales Report: count and amount of each item on the bills of the period (cancelled bills
+    // left out, as in the old item-wise report), with item code, category and share of the total.
+    // Filters: order type, category, captain / cashier (the order's captain or the cashier who made the
+    // bill), item name or code. With itemId: the bills that item is on (the View link).
+    [HttpGet("ItemWiseSales")]
+    public async Task<IActionResult> ItemWiseSales(DateTime? fromDate, DateTime? toDate, int? branchId = null,
+        int? orderTypeId = null, int? categoryId = null, int? userId = null, string? itemName = null, int? itemId = null)
+    {
+        var tenant = await _tenant.GetAsync();
+        var (dayFrom, dayTo) = Days(fromDate, toDate);
+        var rows = await (from b in BillsIn(tenant, dayFrom, dayTo, branchId).NotCancelled()
+                          from d in b.Billdetails
+                          join od in _context.Orderdetails on d.Orderid equals od.Orderid
+                          where od.Qty > 0
+                          select new
+                          {
+                              od.Orderdetailid,
+                              b.Billid,
+                              b.Billnumber,
+                              b.Datetime,
+                              b.CreatedBy,
+                              d.Order.Ordertypeid,
+                              CaptainId = d.Order.Partyid != null
+                                  ? _context.Parties.Where(p => p.Partyid == d.Order.Partyid).Select(p => p.Captainid).FirstOrDefault() ?? d.Order.Waiterid
+                                  : d.Order.Waiterid,
+                              od.Itemid,
+                              od.Qty,
+                              Amount = od.Sumofprice ?? 0m
+                          }).ToListAsync();
+        // An order line is counted once even if the bill lists its order twice.
+        rows = rows.GroupBy(r => r.Orderdetailid).Select(g => g.First()).ToList();
+
+        // Captain / cashier dropdown: everyone on the period's bills, before that filter is applied.
+        var peopleIds = rows.Select(r => (int?)r.CaptainId).Concat(rows.Select(r => r.CreatedBy)).ToList();
+        var names = await UserNamesAsync(peopleIds);
+        var people = names.OrderBy(n => n.Value).Select(n => new { id = n.Key, name = n.Value }).ToList();
+
+        var itemIds = rows.Select(r => r.Itemid).Distinct().ToList();
+        var items = await _context.Items.AsNoTracking().Where(i => itemIds.Contains(i.Itemid))
+            .Select(i => new { i.Itemid, i.Itemname, i.Code, i.Categoryid })
+            .ToDictionaryAsync(i => i.Itemid);
+        var categoryIds = items.Values.Select(i => i.Categoryid).Distinct().ToList();
+        var categories = await _context.Categories.AsNoTracking().Where(c => categoryIds.Contains(c.Categoryid))
+            .ToDictionaryAsync(c => c.Categoryid, c => c.Categoryname);
+
+        if (orderTypeId is > 0)
+            rows = rows.Where(r => r.Ordertypeid == orderTypeId).ToList();
+        if (userId is > 0)
+            rows = rows.Where(r => r.CaptainId == userId || r.CreatedBy == userId).ToList();
+        if (categoryId is > 0)
+            rows = rows.Where(r => items.TryGetValue(r.Itemid, out var i) && i.Categoryid == categoryId).ToList();
+        if (!string.IsNullOrWhiteSpace(itemName))
+        {
+            string text = itemName.Trim();
+            rows = rows.Where(r => items.TryGetValue(r.Itemid, out var i)
+                && ((i.Itemname ?? "").Contains(text, StringComparison.OrdinalIgnoreCase)
+                    || (i.Code ?? "").Contains(text, StringComparison.OrdinalIgnoreCase))).ToList();
+        }
+
+        if (itemId is > 0)
+        {
+            var bills = rows.Where(r => r.Itemid == itemId)
+                .GroupBy(r => new { r.Billid, r.Billnumber, r.Datetime })
+                .OrderBy(g => g.Key.Datetime)
+                .Select(g => new { billid = g.Key.Billid, billnumber = g.Key.Billnumber, datetime = g.Key.Datetime, qty = g.Sum(r => r.Qty), amount = g.Sum(r => r.Amount) })
+                .ToList();
+            return Ok(new { status = "Success", data = bills });
+        }
+
+        decimal total = rows.Sum(r => r.Amount);
+        var data = rows.GroupBy(r => r.Itemid).Select(g =>
+        {
+            items.TryGetValue(g.Key, out var item);
+            decimal amount = g.Sum(r => r.Amount);
+            return new
+            {
+                itemid = g.Key,
+                itemname = item?.Itemname ?? $"Item {g.Key}",
+                itemcode = item?.Code,
+                category = item != null ? categories.GetValueOrDefault(item.Categoryid) : null,
+                count = g.Sum(r => r.Qty),
+                amount,
+                percentage = total == 0 ? 0 : Math.Round(amount * 100m / total, 2)
+            };
+        }).OrderBy(x => x.itemname).ToList();
+
+        return Ok(new { status = "Success", data, total, totalQty = data.Sum(x => x.count), people });
     }
 
     // ================================================================ captain rewards

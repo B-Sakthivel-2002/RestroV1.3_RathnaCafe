@@ -1,547 +1,208 @@
-import {
-  ChangeDetectorRef,
-  Component,
-  OnInit,
-  TemplateRef,
-  ViewChild,
-} from '@angular/core';
-import { QueryService } from '@appservices/query.service';
-import { async, from, finalize } from 'rxjs';
+import { Component, ElementRef, OnInit, TemplateRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterModule } from '@angular/router';
+import { finalize } from 'rxjs';
+import * as XLSX from 'xlsx';
 import { BsModalRef, BsModalService } from 'ngx-bootstrap/modal';
-import { AlertService } from '@appservices/alert.service';
-import { Router } from '@angular/router';
-import { StateService } from '@appservices/state.service';
+import { QueryService } from '@appservices/query.service';
+import { ReportsService } from '@appservices/reports.service';
+import { AuthService } from '@appservices/auth.service';
+import { ReportShellComponent } from '../shared/component/report-shell.component';
+import { ReportPageBase } from './reports/report-page.base';
 
-interface PostBillType {
-  status: string;
-  paymentmode: string;
-  paidamount?: number | null;
-  notes: string;
-  iscomplementary: boolean;
-  complementaryreason: string;
-  lifecycleStatus?: string;
-}
-
-export interface IOrderTypeWise {
-  ordertypeid: number;  
-  ordertypename: string;  
-}
-
-export interface Order {
-  orderid: number | string;
-}
-export interface itemWiseOrder {
-  itemid: number;
-  itemName: string;
-  qty: number;
-  amount: number;
-}
-
+// Item Wise Sales Report (api/Reports/ItemWiseSales): count, amount and share of each item sold.
+// Header: title only. In the page (two rows): From / To date, category, captain / cashier; then
+// branch, order type, item name or code, Submit, Today and Export.
 @Component({
   selector: 'app-item-wise-report',
-standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
-  providers: [BsModalService, AlertService],
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  providers: [BsModalService],
   template: `
     <div class="wrapper">
-      <div class="right-side">
+      <div class="right-side rp-report">
         <div class="sub-header">
           <div class="tt">
-            <h2 class="cs-mn-tt">Item Wise Report</h2>
-            <h3 class="cs-spl-tt">
-              Report Date : ({{ post.fromDate | date: 'dd-MM-YYYY' }} -
-              {{ post.toDate | date: 'dd-MM-YYYY' }})
-            </h3>
-          </div>
-          <div class="btn-bg spl-bg">
-            <div class="fl-spl-bg">
-              <div class="dt-bg">
-                <label class="ssb-tt">From Date</label>
-                <input
-                  type="date"
-                  class="form-control"
-                  [(ngModel)]="post.fromDate"
-                />
-              </div>
-              <div class="dt-bg">
-                <label class="ssb-tt">To Date</label>
-                <input
-                  type="date"
-                  class="form-control"
-                  [(ngModel)]="post.toDate"
-                />
-              </div>
-             
-              <div class="dt-bg">
-                <label class="ssb-tt">Order Type</label>
-                <select class="form-control" [(ngModel)]="post.orderType">
-                  <option value="all">All</option>
-                  @for(st of orderTypeList; track st.ordertypeid){
-                    <option [value]="st.ordertypename">{{st.ordertypename}}</option>
-                  }
-                </select>
-              </div>
-              
-
-              <button (click)="getOrderByDate()" class="btn btn-primary">
-                Submit
-              </button>
-              <button (click)="TodayDate()" class="btn btn-outline-secondary" title="Today">
-                <i class="pi pi-refresh"></i>
-              </button>
-              <button (click)="TodayDate()" class="btn btn-outline-secondary" title="Today">
-                <i class="pi pi-calendar-clock"></i>
-              </button>
-            </div>
+            <h2 class="cs-mn-tt">Item Wise Sales Report</h2>
+            <h3 class="cs-spl-tt">Report Date : ({{ fromDate | date: 'dd-MM-yyyy' }} - {{ toDate | date: 'dd-MM-yyyy' }})</h3>
           </div>
         </div>
+
         <div class="cnt">
-          
-
-                  <h3 class="cs-mn-tt">Item Wise Report</h3>
-                  <div class="row">
-                    <div class="col-md-6">
-                      <table class="table table-bordered table-striped custom-table">
-                        <thead>
-                          <tr>
-                            <th>Menu Name</th>
-                            <th>Quantity</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          @for (item of leftItems; track item.itemid) {
-                            <tr>
-                              <td>{{ item.itemName }}</td>
-                              <td>{{ item.qty }}</td>
-                            </tr>
-                          }
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div class="col-md-6">
-                      <table class="table table-bordered table-striped custom-table">
-                        <thead>
-                          <tr>
-                            <th>Menu Name</th>
-                            <th>Quantity</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          @for (item of rightItems; track item.itemid) {
-                            <tr>
-                              <td>{{ item.itemName }}</td>
-                              <td>{{ item.qty }}</td>
-                            </tr>
-                          }
-                        </tbody>
-                      </table>
-                    </div>
+          <div class="card mb-3">
+            <div class="card-body">
+              <div class="row g-3">
+                <div class="col-md-3">
+                  <label class="form-label">From Date</label>
+                  <input type="date" class="form-control" [(ngModel)]="fromDate" />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label">To Date</label>
+                  <input type="date" class="form-control" [(ngModel)]="toDate" />
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label">Category</label>
+                  <select class="form-select" [(ngModel)]="categoryId">
+                    <option [ngValue]="null">All categories</option>
+                    @for (c of categories; track c.categoryid) { <option [ngValue]="c.categoryid">{{ c.categoryname }}</option> }
+                  </select>
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label">Captain/Cashier</label>
+                  <select class="form-select" [(ngModel)]="userId">
+                    <option [ngValue]="null">All</option>
+                    @for (p of res?.people || []; track p.id) { <option [ngValue]="p.id">{{ p.name }}</option> }
+                  </select>
+                </div>
+              </div>
+              <div class="row g-3 mt-1 align-items-end">
+                @if (branches.length > 1) {
+                  <div class="col-md-3">
+                    <label class="form-label">Branch</label>
+                    <select class="form-select" [(ngModel)]="branchId">
+                      <option [ngValue]="null">All branches</option>
+                      @for (b of branches; track b.branchid) { <option [ngValue]="b.branchid">{{ b.branchname }}</option> }
+                    </select>
                   </div>
+                }
+                <div class="col-md-3">
+                  <label class="form-label">Order Type</label>
+                  <select class="form-select" [(ngModel)]="orderTypeId">
+                    <option [ngValue]="null">All order types</option>
+                    @for (t of orderTypes; track t.ordertypeid) { <option [ngValue]="t.ordertypeid">{{ t.ordertypename }}</option> }
+                  </select>
+                </div>
+                <div class="col">
+                  <label class="form-label">Item Name</label>
+                  <input type="text" class="form-control" placeholder="Search by item name or code" [(ngModel)]="itemName" (keydown.enter)="submit()" />
+                </div>
+                <div class="col-auto d-flex gap-2">
+                  <button class="btn btn-primary" (click)="submit()">Submit</button>
+                  <button class="btn btn-outline-secondary" title="Today" (click)="today()"><i class="pi pi-refresh"></i> Today</button>
+                  <button class="btn btn-success" (click)="export()"><i class="pi pi-file-excel"></i> Export</button>
+                </div>
+              </div>
+            </div>
+          </div>
 
+          @if (error) { <div class="alert alert-danger">{{ error }}</div> }
+          @if (res) {
+            <div class="rp-kpis">
+              <div class="rp-kpi"><span>Total Cost Value</span><b>{{ res.total | number:'1.2-2' }}</b></div>
+            </div>
+            <table class="table custom-table export" data-sheet="Item wise sales">
+              <thead><tr>
+                <th>S.No</th><th>Item Name</th><th>Item Code</th><th>Category</th>
+                <th class="rp-right">Count</th><th class="rp-right">Cost</th><th class="rp-right">Percentage</th><th>View</th>
+              </tr></thead>
+              <tbody>
+                @for (r of res.data; track r.itemid; let i = $index) {
+                  <tr>
+                    <td>{{ i + 1 }}</td><td>{{ r.itemname }}</td><td>{{ r.itemcode }}</td><td>{{ r.category }}</td>
+                    <td class="rp-right">{{ r.count }}</td><td class="rp-right">{{ r.amount | number:'1.2-2' }}</td>
+                    <td class="rp-right">{{ r.percentage | number:'1.2-2' }}%</td>
+                    <td><a href="javascript:void(0)" (click)="view(r)">View</a></td>
+                  </tr>
+                } @empty { <tr><td colspan="8" class="text-center">No items sold for these dates</td></tr> }
+              </tbody>
+            </table>
+          }
         </div>
       </div>
     </div>
-    
+
+    <ng-template #billsTemplate>
+      <div class="modal-header">
+        <h5 class="modal-title">{{ viewItem?.itemname }} – Bills</h5>
+        <button type="button" class="btn-close" (click)="viewRef?.hide()"></button>
+      </div>
+      <div class="modal-body">
+        <table class="table custom-table">
+          <thead><tr><th>Bill No</th><th>Date &amp; Time</th><th class="rp-right">Count</th><th class="rp-right">Cost</th></tr></thead>
+          <tbody>
+            @for (b of viewBills; track b.billid) {
+              <tr>
+                <td>{{ b.billnumber }}</td><td>{{ b.datetime | date:'dd-MM-yyyy hh:mm a' }}</td>
+                <td class="rp-right">{{ b.qty }}</td><td class="rp-right">{{ b.amount | number:'1.2-2' }}</td>
+              </tr>
+            } @empty { <tr><td colspan="4" class="text-center">{{ viewLoading ? 'Loading…' : 'No bills' }}</td></tr> }
+          </tbody>
+        </table>
+      </div>
+    </ng-template>
   `,
-  styles: ``
 })
-export class ItemWiseReportComponent {
-orderlist: any;
-  orderListSource: Array<any> = [];
-  orderTypeWise: Array<any> = [];
-  totalEarnings: any = {
-    totalAmount: '',
-    billAmount: '',
-  };
-  selectedOrderId: number = 0;
-  // pagination
-  currentPage = 1;
-  pageSize = 10;
-  pageSizeOptions = [2, 5, 10];
-  totalPages = 0;
-  pagedOrderList: any[] = [];
-  itemWiseOrders: Array<itemWiseOrder> = [];
+export class ItemWiseReportComponent extends ReportPageBase implements OnInit {
+  protected readonly report = 'ItemWiseSales';
 
-  settleModalRef?: BsModalRef;
+  fromDate = ReportShellComponent.day(new Date());
+  toDate = ReportShellComponent.day(new Date());
+  branchId: number | null = null;
+  categoryId: number | null = null;
+  userId: number | null = null;
+  orderTypeId: number | null = null;
+  itemName = '';
 
-  initialPostBill: PostBillType = {
-    status: '',
-    paymentmode: '',
-    paidamount: null,
-    notes: '',
-    iscomplementary: false,
-    complementaryreason: '',
-    lifecycleStatus: '',
-  };
+  branches: any[] = [];
+  categories: any[] = [];
+  orderTypes: any[] = [];
 
-  postBill: PostBillType = { ...this.initialPostBill };
-
-  post: any = {
-    fromDate: this.formatDate(new Date()),
-    toDate: this.formatDate(new Date()),
-    status: 'all',    
-    orderType: 'all'
-  };
-
-  orderFloorModalRef?: BsModalRef;
-  @ViewChild('settleTemplate') settleTemplate!: TemplateRef<any>;
-
-  billFilter: any = {
-    billId: '',
-    billnumber: '',
-    totalAmount: '',
-    status: ''
-  };
-
-  orderTypeList: Array<IOrderTypeWise> = [];
+  @ViewChild('billsTemplate') billsTemplate!: TemplateRef<any>;
+  viewRef?: BsModalRef;
+  viewItem: any = null;
+  viewBills: any[] = [];
+  viewLoading = false;
 
   constructor(
-    private activatedRoute: ActivatedRoute,
-    private stateService: StateService,
-    private alertService: AlertService,
-    private router: Router,
     private query: QueryService,
-    private changeDef: ChangeDetectorRef,
-    private modalService: BsModalService,
-  ) {}
+    private reportsApi: ReportsService,
+    private modal: BsModalService,
+    private auth: AuthService,
+    private host: ElementRef<HTMLElement>,
+  ) {
+    super();
+  }
 
   ngOnInit(): void {
-    this.getOrderReport(new Date(), new Date(), 'all', 'all');
-    this.getorderTypeList();
-
-    // this.activatedRoute.data.subscribe(data => {
-    //   this.dataRoles = data['dataRoles'];
-    //   console.log(this.dataRoles,'this.dataRoles');
-    // });
-  }
-
-  onChangeFilter(evt: any) {
-    console.log(evt.target.value, 'evet');
-    this.billFilter.status = evt.target.value;
-    this.billFilterList();
-  }
-
-  billFilterList() {
-  let localOrderList = [...this.orderListSource];
-
-
-    // Bill ID
-  if (this.billFilter.billId) {
-    localOrderList = localOrderList.filter((x: any) =>
-      x.billid?.toString().includes(this.billFilter.billId.toString())
-    );
-  }
-
-  // Bill Number
-  if (this.billFilter.billnumber) {
-    localOrderList = localOrderList.filter((x: any) =>
-      x.billnumber?.toString().includes(this.billFilter.billnumber.toString())
-    );
-  }
-
-  // Total Amount
-  if (this.billFilter.totalAmount) {
-    localOrderList = localOrderList.filter((x: any) =>
-      x.totalamount?.toString().includes(this.billFilter.totalAmount.toString())
-    );
-  }
-
-  // Status
-  if (this.billFilter.status) {
-    localOrderList = localOrderList.filter(
-      (x: any) =>
-        x.lifecyclestatus?.toString() ===
-        this.billFilter.status.toString()
-    );
-  }
-
-  // Order Type
-  if (
-    this.billFilter.orderType &&
-    this.billFilter.orderType !== 'all'
-  ) {
-    localOrderList = localOrderList.filter(
-      (x: any) =>
-        x.orders?.some(
-          (o: any) => o.orderType === this.billFilter.orderType
-        )
-    );
-  }
-
-  this.orderlist = localOrderList;
-
-  this.currentPage = 1;
-  this.updatePagination();
-}
-
-
-
-  get pages(): number[] {
-    return Array.from({ length: this.totalPages }, (_, i) => i + 1);
-  }
-
-  updatePagination() {
-    const source = this.orderlist || [];
-    this.totalPages = Math.ceil(source.length / this.pageSize);
-
-    const start = (this.currentPage - 1) * this.pageSize;
-    const end = start + this.pageSize;
-
-    // console.log(this.pagedOrderList,'this.pagedOrderList');
-
-    this.pagedOrderList = source.slice(start, end);
-  }
-
-  changePage(page: number) {
-    if (page < 1 || page > this.totalPages) return;
-    this.currentPage = page;
-    this.updatePagination();
-  }
-
-  onPageSizeChange() {
-    this.currentPage = 1;
-    this.updatePagination();
-  }
-
-  formatDate(date: Date) {
-    return date.toISOString().substring(0, 10); // YYYY-MM-DD
-  }
-
-  TodayDate() {
-    console.log('1');
-    this.post.fromDate = this.formatDate(new Date());
-    this.post.toDate = this.formatDate(new Date());
-    this.changeDef.detectChanges();
-    this.getOrderByDate();
-    //this.getOrderReport(this.post.formDate,this.post.toDate);
-  }
-
-  navigateOrderHistory() {
-    let inputDate = new Date();
-    let splitDate = inputDate.toISOString();
-
-    this.router.navigate(['/order-histroy'], {
-      queryParams: {
-        date: splitDate,
-        status: 'all',
-      },
-    });
-  }
-
-  getOrderIds(inputList: Order[]) {
-    let result = inputList
-      .filter((x) => x.orderid != null)
-      .map((x: any) => x.orderid)
-      .join(',');
-    return result.toString();
-  }
-
-  openModal(
-    template: TemplateRef<void>,
-    blIndex: number,
-    templateType: 'orderView' | 'updateBill',
-  ): void {
-    this.selectedOrderId = blIndex;
-
-    switch (templateType) {
-      case 'orderView':
-        this.orderFloorModalRef = this.modalService.show(template);
-        break;
-
-      case 'updateBill':
-        this.settleModalRef = this.modalService.show(template);
-        break;
+    if (this.auth.isOutletOwner()) {
+      this.query.getBranchDirectory().subscribe((list: any[]) => (this.branches = list || []));
     }
+    this.query.getCategories().subscribe({ next: (res: any) => (this.categories = res?.data || []), error: () => {} });
+    this.query.getOrderTypes().subscribe({ next: (res: any) => (this.orderTypes = res?.data || []), error: () => {} });
+    this.submit();
   }
 
-  getOrderByDate() {
-    let fromDate = this.post.fromDate;
-    let toDate = this.post.toDate;
-    let status = this.post.status;
-    let orderType = this.post.orderType;
-    console.log(fromDate, toDate, '--fromDate,--toDate',orderType);
-    this.getOrderReport(new Date(fromDate), new Date(toDate), status, orderType);
+  protected override extra(): Record<string, any> {
+    return { categoryId: this.categoryId, userId: this.userId, orderTypeId: this.orderTypeId, itemName: this.itemName.trim() };
   }
 
-  
-
-  getOrderReport(fromDate: Date, toDate: Date, status: any, orderType: any) {
-    let convertFromDate = fromDate.toISOString().split('T')[0];
-    let convertToDate = toDate.toISOString().split('T')[0];
-
-    this.stateService.setLoadingState(true);
-
-    console.log(convertFromDate, convertToDate, '--convert From date');
-
-    let getObject = {
-      fromDate: convertFromDate,
-      toDate: convertToDate,
-      status: status,
-      ordertype: orderType,
-    };
-
-    this.query
-      .getBillForReport(getObject)
-      .pipe(
-        finalize(() => {
-          this.stateService.setLoadingState(false);
-        }),
-      )
-      .subscribe({
-        next: (res: any) => {
-          this.totalEarnings.totalAmount = res.totalAmount;
-          this.totalEarnings.subTotal = res.subtotal;
-          this.orderlist = res.data;
-          this.itemWiseOrders = res.itemWiseOrders || [];
-          console.log(res.data, '---order-detail--->');
-          // this.orderDetail =
-          this.orderListSource = res.data;
-          this.orderTypeWise = res.orderTypeWiseTotals;
-
-          this.updatePagination();        
-          //this.stateService.setLoadingState(false);
-        },
-        error: (err: any) => {
-          //this.stateService.setLoadingState(false);
-        },
-      });
+  submit(): void {
+    this.run({ fromDate: this.fromDate, toDate: this.toDate, branchId: this.branchId });
   }
 
-  getTotalSubTotal() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.subTotalAmount || 0),
-      0,
-    );
+  today(): void {
+    this.fromDate = this.toDate = ReportShellComponent.day(new Date());
+    this.submit();
   }
 
-  getTotalTax() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.totalTax || 0),
-      0,
-    );
+  export(): void {
+    const table = this.host.nativeElement.querySelector('table.export') as HTMLTableElement | null;
+    if (!table) return;
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.table_to_sheet(table), 'Item wise sales');
+    XLSX.writeFile(book, `ItemWiseSales_${this.fromDate}_${this.toDate}.xlsx`);
   }
 
-  getTotalWithTax() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.totalWithTax || 0),
-      0,
-    );
-  }
-
-  getPaidTotal() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.paidAmount || 0),
-      0,
-    );
-  }
-
-  getUnpaidTotal() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.unpaidAmount || 0),
-      0,
-    );
-  }
-
-  getComplementaryTotal() {
-    return (this.orderTypeWise ?? []).reduce(
-      (acc, x) => acc + (x.complementaryAmount || 0),
-      0,
-    );
-  }
-
-  onStatusChange(newStatus: string) {
-    console.log('Status changed:', newStatus);
-
-    if (newStatus === 'paid') {
-      this.postBill.lifecycleStatus = 'finalized';
-      this.postBill.iscomplementary = false;
-      this.postBill.complementaryreason = '';
-      //  this.postBill.paidamount = this.postBill.billAmount; // auto set full payment
-    }
-
-    if (newStatus === 'unpaid') {
-      this.postBill.lifecycleStatus = 'complementary';
-      this.postBill.iscomplementary = true;
-      this.postBill.complementaryreason = '';
-      this.postBill.paidamount = 0;
-    }
-  }
-
-  async updateNewBill(inputBillId: any, orders: [], billStatus: string) {
-    if (billStatus == 'finalized') {
-      this.settleModalRef?.hide();
-      this.alertService.showAlert(
-        'Notice',
-        'This bill is already finalized and cannot be updated.',
-      );
-      return;
-    }
-
-    let updateBillObj = {
-      billId: inputBillId,
-      lifecycleStatus: this.postBill.lifecycleStatus,
-      paidamount: this.postBill.paidamount ? this.postBill.paidamount : null,
-      paymentmode: this.postBill.paymentmode ? this.postBill.paymentmode : null,
-      status: this.postBill.status,
-      notes: this.postBill.notes,
-      iscomplementary: this.postBill.iscomplementary,
-      complementaryreason: this.postBill.complementaryreason,
-      orderids: orders,
-    };
-
-    this.query.updateBillList(updateBillObj).subscribe({
-      next: async (res: any) => {
-        this.settleModalRef?.hide();
-        this.handleUpdatePost();
-        if (res.status == 'Success') {
-          this.alertService.showAlert(
-            'Success',
-            'Bill has been updated successfully',
-          );
-        } else {
-          this.alertService.showAlert(
-            'Error',
-            'Bill has not updated Please try again.',
-          );
-        }
-      },
-      error: (err: any) => {
-        this.settleModalRef?.hide();
-        this.handleUpdatePost();
-        this.alertService.showAlert('Error', err.error.message);
-      },
-    });
-  }
-
-  handleUpdatePost() {
-    this.getOrderByDate();
-    this.postBill = { ...this.initialPostBill };
-  }
-
-  get leftItems() {
-    const mid = Math.ceil(this.itemWiseOrders.length / 2);
-    return this.itemWiseOrders.slice(0, mid);
-  }
-
-  get rightItems() {
-    const mid = Math.ceil(this.itemWiseOrders.length / 2);
-    return this.itemWiseOrders.slice(mid);
-  }
-
- getorderTypeList() {
-    //this.stateService.setLoadingState(true);
-
-    this.query.getOrderTypes().subscribe({
-      next: (res: any) => {
-        this.orderTypeList = res.data ? res.data : [];
-        console.log(res, 'res');
-      },
-      error: (err: any) => {},
-      //complete: () => this.stateService.setLoadingState(false)
-    });
+  // View: the bills the item is on, with the same filters.
+  view(r: any): void {
+    if (!this.last) return;
+    this.viewItem = r;
+    this.viewBills = [];
+    this.viewLoading = true;
+    this.viewRef = this.modal.show(this.billsTemplate, { class: 'modal-lg' });
+    this.reportsApi
+      .get(this.report, { ...this.last, ...this.extra(), itemId: r.itemid })
+      .pipe(finalize(() => (this.viewLoading = false)))
+      .subscribe({ next: (res: any) => (this.viewBills = res?.data || []), error: () => {} });
   }
 }

@@ -74,7 +74,7 @@ public class QuotationsController : ControllerBase
 
         var quote = new Quotation
         {
-            Bizdate = DateOnly.FromDateTime(DateHelper.GetBusinessDate(DateTime.Now)),
+            Bizdate = await _context.BusinessDayAsync(tenant.BranchId),
             Status = QuotationStatus.Open,
             Revision = 1,
             Discountid = request.DiscountId is > 0 ? request.DiscountId : null,

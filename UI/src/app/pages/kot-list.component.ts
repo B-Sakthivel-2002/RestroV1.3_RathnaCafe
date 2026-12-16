@@ -7,6 +7,7 @@ import { debounceTime, finalize, merge, Observable, Subscription } from 'rxjs';
 import { AlertService } from '@appservices/alert.service';
 import { StateService } from '@appservices/state.service';
 import { ActivatedRoute, Router } from '@angular/router';
+import { WorkPeriodService } from '@appservices/work-period.service';
 import { LiveHubService } from '@appservices/live-hub.service';
 import { TooltipModule } from 'ngx-bootstrap/tooltip';
 
@@ -335,7 +336,7 @@ orderList:Array<any>=[];
     this.liveSub?.unsubscribe();
   }
 
-  constructor(private route:ActivatedRoute,private stateService: StateService ,private changeDetectRef: ChangeDetectorRef,private alertService:AlertService,private query:QueryService,private modalService:BsModalService, private hub: LiveHubService){}
+  constructor(private route:ActivatedRoute,private stateService: StateService ,private changeDetectRef: ChangeDetectorRef,private alertService:AlertService,private query:QueryService,private modalService:BsModalService, private hub: LiveHubService, private wp: WorkPeriodService){}
 
   formatDate(date: Date): string {
   const year = date.getFullYear();
@@ -494,7 +495,13 @@ onResetOrder(){
     this.inputType = newValue;
   }
 
-  getOrderInit(){
+  async getOrderInit(){
+    // MakeworkPeriodOpen: open on the open work period's date, so its KOTs stay listed after midnight.
+    const wpDate = await this.wp.keepOpenDate();
+    if (wpDate) {
+      this.inputFromDate = wpDate;
+      this.inputToDate = wpDate;
+    }
     this.getOrderReport();
   }
 

@@ -6,6 +6,7 @@ import { Subscription, filter } from 'rxjs';
 import { AuthService } from '@appservices/auth.service';
 import { ThemeService } from '@appservices/theme.service';
 import { LiveHubService } from '@appservices/live-hub.service';
+import { WorkPeriodService } from '@appservices/work-period.service';
 import { AppSettings, isExpressStallType } from '../core/constants/Appsettings';
 import { OrderAlertsComponent } from '../shared/component/order-alerts.component';
 
@@ -30,6 +31,14 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
               </span>
             </a>
           </div>
+
+          <!-- Business date of the branch's open work period (red when none is open). -->
+          @if (wp.current(); as w) {
+            <span class="wp-badge" [class.closed]="!w.open" [title]="w.open ? 'Bills and orders go to this business date' : 'Start the work period to take orders'">
+              <i class="pi pi-calendar"></i>
+              @if (w.open) { <span class="wp-lbl">Work period</span> <b>{{ wpDate(w.date) }}</b> } @else { <b>No work period open</b> }
+            </span>
+          }
 
           <!-- Reorder / cancel / ready-to-serve / delay alerts (live). Right of the menu on wide screens. -->
           <app-order-alerts class="ms-auto me-2 order-xl-last"></app-order-alerts>
@@ -188,6 +197,13 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
         <span class="rp-topbar-hello">{{greeting}}</span>
         <span class="rp-topbar-date">{{today | date:'EEEE, d MMMM'}}</span>
       </div>
+      <!-- Business date of the branch's open work period (red when none is open). -->
+      @if (wp.current(); as w) {
+        <span class="wp-badge ms-3" [class.closed]="!w.open" [title]="w.open ? 'Bills and orders go to this business date' : 'Start the work period to take orders'">
+          <i class="pi pi-calendar"></i>
+          @if (w.open) { <span class="wp-lbl">Work period</span> <b>{{ wpDate(w.date) }}</b> } @else { <b>No work period open</b> }
+        </span>
+      }
       <app-order-alerts class="ms-auto"></app-order-alerts>
       <div class="rp-user" [title]="role">
         <span class="rp-user-avatar">{{(role || '?').charAt(0)}}</span>
@@ -199,7 +215,13 @@ import { OrderAlertsComponent } from '../shared/component/order-alerts.component
     </header>
     }
   `,
-  styles: ``
+  styles: `
+    .wp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+      font-size: var(--rp-fs-sm, 0.875rem); color: var(--rp-success); border: 1px solid var(--rp-success);
+      background: color-mix(in srgb, var(--rp-success) 12%, transparent); }
+    .wp-badge.closed { color: var(--rp-danger); border-color: var(--rp-danger); background: color-mix(in srgb, var(--rp-danger) 12%, transparent); }
+    @media (max-width: 575.98px) { .wp-badge .wp-lbl { display: none; } }
+  `
 })
 export class HeaderComponent implements OnInit, OnDestroy {
   // Long submenus are shown in 3 columns: rows = items / 3 (11 items -> 4, 4, 3).
@@ -253,6 +275,12 @@ export class HeaderComponent implements OnInit, OnDestroy {
   today = new Date();
   greeting = '';
   private navSub?: Subscription;
+
+  // dd-MM-yyyy from the API's yyyy-mm-dd (no Date parsing, so no time-zone shift).
+  wpDate(d: string | null): string {
+    const [y, m, day] = (d || '').split('-');
+    return y && m && day ? `${day}-${m}-${y}` : '';
+  }
   private forceLogoutSub?: Subscription;
 
   constructor(
@@ -260,7 +288,8 @@ export class HeaderComponent implements OnInit, OnDestroy {
     private auth: AuthService,
     private router: Router,
     public theme: ThemeService,
-    private hub: LiveHubService
+    private hub: LiveHubService,
+    public wp: WorkPeriodService
   ) {}
 
   ngOnInit(): void {
@@ -270,9 +299,11 @@ export class HeaderComponent implements OnInit, OnDestroy {
     this.greeting = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 
     this.loadMenu(role);
+    this.wp.refresh();
 
     this.navSub = this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(() => {
       this.drawerOpen = false;
+      this.wp.refresh(); // another device may have opened / closed the work period
       if (this.flyout) this.openGroup = '';
       this.updateActiveGroup();
     });

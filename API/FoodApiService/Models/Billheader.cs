@@ -42,6 +42,16 @@ public class Billheader : IBranchScoped
 
     public string? Paymentmode { get; set; }
 
+    // Amount paid by the first mode of a "cash+upi" / "cash+card" / "upi+card" bill (for cash: cash kept,
+    // i.e. received minus change); the rest went by the second mode. Null for every other mode.
+    public decimal? Firstpart { get; set; }
+
+    // Bill-wise discount given at Settle (manager PIN): "percentage" or "flat", and its % or rupee value.
+    // Kept so the amounts are the same when the bill is worked out again (edit / reopen). Null = none.
+    public string? Billdiscounttype { get; set; }
+
+    public decimal? Billdiscountvalue { get; set; }
+
     public string? Status { get; set; }
 
     public int? CreatedBy { get; set; }

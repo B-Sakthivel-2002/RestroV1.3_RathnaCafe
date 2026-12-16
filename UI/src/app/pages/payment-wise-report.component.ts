@@ -156,11 +156,14 @@ export class PaymentWiseReportComponent implements OnInit {
   reportList: any[] = [];
   // Off: one row per payment mode for the whole period. On: one row per date and payment mode.
   inDetail = false;
+  // Bills counted once each (a Cash + UPI bill is in both the Cash and the UPI row): whole period, and by date.
+  billCount: number | null = null;
+  dayBillCount: Record<string, number> = {};
 
   labelOf(mode: string | null): string {
     const m = (mode || '').trim();
     if (!m) return 'Not paid';
-    return m.toLowerCase() === 'upi' ? 'UPI' : m.charAt(0).toUpperCase() + m.slice(1).toLowerCase();
+    return m.toLowerCase().split('+').map(x => (x === 'upi' ? 'UPI' : x.charAt(0).toUpperCase() + x.slice(1))).join(' + ');
   }
 
   iconOf(mode: string | null): string {
@@ -182,9 +185,11 @@ export class PaymentWiseReportComponent implements OnInit {
   }
 
   get grand() {
-    return this.reportList.reduce(
+    const sum = this.reportList.reduce(
       (a, r) => ({ bills: a.bills + (r.billCount || 0), total: a.total + (r.totalAmount || 0), paid: a.paid + (r.paidAmount || 0) }),
-      { bills: 0, total: 0, paid: 0 });
+      { bills: 0, total: 0, paid: 0 },
+    );
+    return this.billCount === null ? sum : { ...sum, bills: this.billCount };
   }
 
   // Cards: each payment mode over the whole period, share of the paid amount.
@@ -212,6 +217,7 @@ export class PaymentWiseReportComponent implements OnInit {
       g.total += r.totalAmount || 0;
       g.paid += r.paidAmount || 0;
     }
+    for (const g of groups) g.bills = this.dayBillCount[String(g.date).substring(0, 10)] ?? g.bills;
     return groups;
   }
 
@@ -261,6 +267,8 @@ export class PaymentWiseReportComponent implements OnInit {
       .subscribe({
         next: (res: any) => {
           this.reportList = res.data || [];
+          this.billCount = typeof res.billCount === 'number' ? res.billCount : null;
+          this.dayBillCount = res.dayBillCount || {};
         },
       });
   }

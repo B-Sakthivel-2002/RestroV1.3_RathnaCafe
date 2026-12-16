@@ -16,6 +16,18 @@ public class BillUpdateRequest
     [JsonPropertyName("paymentmode")]
     public string? Paymentmode { get; set; }
 
+    // Amount paid by the first mode of a "cash+upi" / "cash+card" / "upi+card" payment.
+    [JsonPropertyName("firstpart")]
+    public decimal? Firstpart { get; set; }
+
+    // Bill-wise discount (needs approverid / approverpin): "percentage" or "flat" and its value.
+    // On an update, no value = keep the bill's discount; 0 = remove it.
+    [JsonPropertyName("billdiscounttype")]
+    public string? BillDiscountType { get; set; }
+
+    [JsonPropertyName("billdiscountvalue")]
+    public decimal? BillDiscountValue { get; set; }
+
     [JsonPropertyName("status")]
     public string? Status { get; set; }
 

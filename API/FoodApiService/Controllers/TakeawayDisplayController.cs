@@ -35,7 +35,7 @@ public class TakeawayDisplayController : ControllerBase
         var tenant = await _tenant.GetAsync();
         int branch = tenant.ResolveBranch(branchId);
         var now = DateTime.Now;
-        var today = DateHelper.GetBusinessDate(now).Date;
+        var today = (await _context.BusinessDateAsync(branch)).Date;
         int readyMinutes = _configuration.GetValue("TakeawayDisplay:ReadyMinutes", 5);
 
         var rows = await _context.Orders.AsNoTracking()

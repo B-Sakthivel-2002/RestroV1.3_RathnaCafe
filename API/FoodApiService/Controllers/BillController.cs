@@ -50,6 +50,9 @@ public class BillController : ControllerBase
         public int? DiscountId { get; set; }
         // Amount typed for the "customize" discount.
         public double? CustomDiscount { get; set; }
+        // Bill-wise discount being given at Settle: "percentage" or "flat" and its value.
+        public string? BillDiscountType { get; set; }
+        public decimal? BillDiscountValue { get; set; }
     }
 
     // Called only when a discount is chosen on saved orders, so Settle shows the amount to collect.
@@ -64,7 +67,8 @@ public class BillController : ControllerBase
         if (ids.Count == 0 || branches.Count != ids.Count)
             return NotFound(new { status = "Error", message = "One or more orders not found" });
 
-        var result = await _calc.CalculateForOrdersAsync(branches[0].GetValueOrDefault(), ids, request.DiscountId, request.CustomDiscount);
+        var result = await _calc.CalculateForOrdersAsync(branches[0].GetValueOrDefault(), ids, request.DiscountId, request.CustomDiscount,
+            BillDiscount.From(request.BillDiscountType, request.BillDiscountValue));
         return Ok(new { status = "Success", data = result.ToResponse() });
     }
 
@@ -101,6 +105,12 @@ public class BillController : ControllerBase
             if (compApproval.Error != null)
                 return compApproval.Error;
 
+            // A bill-wise discount always needs a manager's PIN (none on a complimentary bill).
+            var billDiscount = complimentary ? null : BillDiscount.From(request.BillDiscountType, request.BillDiscountValue);
+            var discApproval = billDiscount != null ? await ApproveBillDiscountAsync(request.ApproverId, request.ApproverPin, branchid) : default;
+            if (discApproval.Error != null)
+                return discApproval.Error;
+
             // A party clubbed on an open quotation is billed from Club bills (Final bill), not on its own.
             if (!_billingQuotation)
             {
@@ -128,12 +138,12 @@ public class BillController : ControllerBase
                 .Where(o => o.Orderid == request.OrderIds[0])
                 .FirstOrDefaultAsync();
 
-            string billnumber = await _numbers.NextBillNumberAsync(branchid, order.Businessdate ?? DateHelper.GetBusinessDate(DateTime.Now), order.Ordertypeid);
+            string billnumber = await _numbers.NextBillNumberAsync(branchid, order.Businessdate ?? await _context.BusinessDateAsync(branchid), order.Ordertypeid);
 
             // Amounts are calculated here from the orders (item-wise tax, automatic discounts); the client's
             // numbers are not used, except the amount typed for a "customize" discount (request.Discount).
             int? discountId = request.DiscountID?.FirstOrDefault(id => id > 0);
-            var calc = await _calc.CalculateForOrdersAsync(branchid, requestedIds, discountId is > 0 ? discountId : null, (double)request.Discount);
+            var calc = await _calc.CalculateForOrdersAsync(branchid, requestedIds, discountId is > 0 ? discountId : null, (double)request.Discount, billDiscount);
 
             var bill = new Billheader
             {
@@ -154,6 +164,9 @@ public class BillController : ControllerBase
                 Extraamount = (decimal)calc.ExtraAmount,
                 Paidamount = request.Paidamount,
                 Paymentmode = request.Paymentmode,
+                Firstpart = PaymentSplit.IsSplit(request.Paymentmode) ? request.Firstpart : null,
+                Billdiscounttype = billDiscount?.Type,
+                Billdiscountvalue = billDiscount != null ? (decimal)billDiscount.Value : null,
                 Lifecyclestatus = request.Lifecyclestatus,
                 Complementaryreason = request.Complementaryreason,
                 Iscomplementary = request.Iscomplementary,
@@ -181,6 +194,9 @@ public class BillController : ControllerBase
             if (compApproval.ApproverId != null)
                 _dinein.Audit(DineinEvents.ComplimentaryApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
                     approvedBy: compApproval.ApproverId, newValue: bill.Billnumber, notes: request.Complementaryreason);
+            if (billDiscount != null)
+                _dinein.Audit(DineinEvents.BillDiscountApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
+                    approvedBy: discApproval.ApproverId, newValue: $"{bill.Billnumber}: {billDiscount.Label} = {calc.BillDiscount:0.00}");
 
             await _context.Billdetails.AddRangeAsync(billDetails);
             await _context.SaveChangesAsync();
@@ -288,6 +304,17 @@ public class BillController : ControllerBase
                 _dinein.Audit(DineinEvents.ComplimentaryApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
                     approvedBy: compApproval.ApproverId, oldValue: bill.Paymentmode, newValue: bill.Billnumber, notes: request.Complementaryreason);
 
+            // Bill-wise discount: no value sent = the bill keeps its own; a new or changed one needs a manager's PIN.
+            // None on a complimentary bill.
+            var keptDiscount = BillDiscount.From(bill.Billdiscounttype, bill.Billdiscountvalue);
+            var billDiscount = complimentary ? null
+                : request.BillDiscountValue == null ? keptDiscount
+                : BillDiscount.From(request.BillDiscountType, request.BillDiscountValue);
+            bool discountChanged = billDiscount != null && !billDiscount.SameAs(bill.Billdiscounttype, bill.Billdiscountvalue);
+            var discApproval = discountChanged ? await ApproveBillDiscountAsync(request.ApproverId, request.ApproverPin, bill.Branchid.GetValueOrDefault()) : default;
+            if (discApproval.Error != null)
+                return discApproval.Error;
+
             bool wasReopened = bill.Lifecyclestatus == BillLifecycle.Reopened;
             if (wasReopened && request.OrderIds?.Count > 0)
             {
@@ -320,7 +347,12 @@ public class BillController : ControllerBase
             }
             // Automatic discounts are worked out again; a typed "customize" amount is kept.
             int? billDiscountId = bill.Discountid ?? bill.Billdetails.Select(d => d.Discountid).FirstOrDefault(d => d > 0);
-            var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), activeIds, billDiscountId, (double)(bill.Customdiscount ?? 0m));
+            var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), activeIds, billDiscountId, (double)(bill.Customdiscount ?? 0m), billDiscount);
+            bill.Billdiscounttype = billDiscount?.Type;
+            bill.Billdiscountvalue = billDiscount != null ? (decimal)billDiscount.Value : null;
+            if (discountChanged)
+                _dinein.Audit(DineinEvents.BillDiscountApproved, bill.Branchid, bill.Outletid, userid, billId: bill.Billid,
+                    approvedBy: discApproval.ApproverId, newValue: $"{bill.Billnumber}: {billDiscount!.Label} = {amounts.BillDiscount:0.00}");
             bill.Totalamount = (decimal)amounts.Total;
             bill.Tax = (decimal)amounts.Tax;
             bill.Subtotal = (decimal)amounts.SubTotal;
@@ -330,6 +362,7 @@ public class BillController : ControllerBase
 
             bill.Paidamount = request.Paidamount;
             bill.Paymentmode = request.Paymentmode;
+            bill.Firstpart = PaymentSplit.IsSplit(request.Paymentmode) ? request.Firstpart : null;
             bill.Complementaryreason = request.Complementaryreason;
             bill.Iscomplementary = request.Iscomplementary;
             bill.Status = request.Status;
@@ -404,6 +437,19 @@ public class BillController : ControllerBase
     }
 
     // Manager approval for a complimentary bill. Error = the response to return (wrong / missing PIN).
+    // A bill-wise discount always needs a manager's PIN.
+    private async Task<(int? ApproverId, IActionResult? Error)> ApproveBillDiscountAsync(int? approverId, string? pin, int branchId)
+    {
+        try
+        {
+            return (await _dinein.VerifyApproverAsync(approverId, pin, branchId), null);
+        }
+        catch (ApprovalException ex)
+        {
+            return (null, BadRequest(new { status = "Error", message = "Bill discount: " + ex.Message, needsApproval = true }));
+        }
+    }
+
     private async Task<(int? ApproverId, IActionResult? Error)> ApproveComplimentaryAsync(int? approverId, string? pin, int branchId)
     {
         if (!_dinein.Settings.PinForComplimentary)
@@ -487,6 +533,8 @@ public class BillController : ControllerBase
     public class PaymentModeChangeRequest
     {
         public string? Paymentmode { get; set; }
+        // For "cash+upi" / "cash+card" / "upi+card": the amount paid by the first mode (the rest by the second).
+        public decimal? Firstpart { get; set; }
         // true = the bill becomes complimentary, false = a paid bill (e.g. complimentary -> cash).
         public bool? Iscomplementary { get; set; }
         public string? Complementaryreason { get; set; }
@@ -495,8 +543,9 @@ public class BillController : ControllerBase
         public string? ApproverPin { get; set; }
     }
 
-    // Changes the payment mode of a settled bill (e.g. complimentary -> cash). Needs a manager PIN
-    // (SeatOrderingSettings:PinForPaymentChange) and is logged: old mode, new mode, user, approver, time.
+    // Changes the payment mode of a settled bill (e.g. complimentary -> cash), as many times as needed.
+    // Needs a manager PIN (SeatOrderingSettings:PinForPaymentChange) and is logged each time: old mode,
+    // new mode, user, approver, time. A two-mode payment also carries its split (Firstpart).
     [Authorize(Roles = "Cashier,Manager,Admin,SuperAdmin")]
     [HttpPost("{id}/ChangePaymentMode")]
     public async Task<IActionResult> ChangePaymentMode(int id, [FromBody] PaymentModeChangeRequest request)
@@ -513,6 +562,13 @@ public class BillController : ControllerBase
             return BadRequest(new { status = "Error", message = "Choose the new payment mode" });
         if (complementary && string.IsNullOrWhiteSpace(request.Complementaryreason ?? request.Reason))
             return BadRequest(new { status = "Error", message = "Enter the complimentary reason" });
+        bool split = !complementary && PaymentSplit.IsSplit(mode);
+        if (split)
+        {
+            mode = mode!.ToLowerInvariant();
+            if (request.Firstpart is not decimal fp || fp < 0 || fp > (bill.Totalamount ?? 0m))
+                return BadRequest(new { status = "Error", message = "Enter how much was paid by each mode" });
+        }
 
         int? approverId = null;
         if (_dinein.Settings.PinForPaymentChange)
@@ -527,12 +583,21 @@ public class BillController : ControllerBase
             }
         }
 
-        string oldValue = (bill.Iscomplementary == true ? "complementary" : bill.Paymentmode) ?? "-";
-        string newValue = complementary ? "complementary" : mode!;
+        // A two-mode payment shows its split, e.g. "cash+upi (cash 40.00, upi 40.00)", so only its amounts can change too.
+        static string Describe(string? m, decimal? first, decimal total) =>
+            PaymentSplit.IsSplit(m) && first is decimal f
+                ? $"{m} ({string.Join(", ", PaymentSplit.Parts(m, f, total).Select(p => $"{p.Mode} {p.Amount:0.00}"))})"
+                : m ?? "-";
+        decimal total = bill.Totalamount ?? 0m;
+        string oldValue = bill.Iscomplementary == true ? "complementary" : Describe(bill.Paymentmode, bill.Firstpart, total);
+        string newValue = complementary ? "complementary" : Describe(mode, split ? request.Firstpart : null, total);
         if (string.Equals(oldValue, newValue, StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { status = "Error", message = "The bill already has this payment mode" });
 
         bill.Paymentmode = complementary ? (mode ?? "complementary") : mode;
+        bill.Firstpart = split ? Math.Round(request.Firstpart!.Value, 2) : null;
+        // A paid bill is paid in full; a complimentary one has nothing paid.
+        bill.Paidamount = complementary ? 0m : bill.Totalamount;
         bill.Iscomplementary = complementary;
         bill.Complementaryreason = complementary ? (request.Complementaryreason ?? request.Reason) : null;
         bill.Lifecyclestatus = complementary ? BillLifecycle.Complementary : BillLifecycle.Finalized;
@@ -574,7 +639,7 @@ public class BillController : ControllerBase
     public async Task<IActionResult> PartyBills(DateTime? date)
     {
         var tenant = await _tenant.GetAsync();
-        var day = (date ?? DateHelper.GetBusinessDate(DateTime.Now)).Date;
+        var day = (date ?? await _context.BusinessDateAsync(tenant.BranchId)).Date;
         var bills = await _context.Billheaders.AsNoTracking()
             .Where(b => b.Branchid == tenant.BranchId && b.Businessdate != null && b.Businessdate.Value.Date == day)
             .Where(b => b.Billdetails.Any(d => d.Order.Partyid != null))
@@ -849,7 +914,8 @@ public class BillController : ControllerBase
         var liveIds = orders.Where(o => o.Status != "cancelled").Select(o => o.Orderid).ToList();
         int? billDiscountId = bill.Discountid ?? await _context.Billdetails.Where(d => d.Billid == bill.Billid && d.Discountid > 0)
             .Select(d => d.Discountid).FirstOrDefaultAsync();
-        var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), liveIds, billDiscountId, (double)(bill.Customdiscount ?? 0m));
+        var amounts = await _calc.CalculateForOrdersAsync(bill.Branchid.GetValueOrDefault(), liveIds, billDiscountId, (double)(bill.Customdiscount ?? 0m),
+            BillDiscount.From(bill.Billdiscounttype, bill.Billdiscountvalue));
         decimal oldTotal = bill.Totalamount ?? 0m;
         bill.Totalamount = (decimal)amounts.Total;
         bill.Tax = (decimal)amounts.Tax;
@@ -1302,7 +1368,7 @@ public class BillController : ControllerBase
             {
                 b.Billid, b.Billnumber, b.Billname, b.Gstin, b.Address, b.Customerid, b.Notes, b.Datetime, b.Phone,
                 b.Totalamount, b.Subtotal, b.Extraamount, b.Tax, b.Discount, b.Discountid, b.Taxid, b.Paidamount,
-                b.Paymentmode, b.Status, b.Complementaryreason, b.Iscomplementary, b.Businessdate, b.Lifecyclestatus,
+                b.Paymentmode, b.Firstpart, b.Status, b.Complementaryreason, b.Iscomplementary, b.Businessdate, b.Lifecyclestatus,
                 b.Branchid, b.CreatedBy, b.Cancelreason, b.Cancelledby, b.Cancelledat, b.Reopenreason, b.Reopenedby, b.Reopenedat
             })
             .ToListAsync();
@@ -1369,11 +1435,14 @@ public class BillController : ControllerBase
             b.Taxid,
             b.Paidamount,
             b.Paymentmode,
+            b.Firstpart,
             b.Status,
             b.Complementaryreason,
             b.Iscomplementary,
             b.Businessdate,
             b.Lifecyclestatus,
+            // Settled bills: payment mode can be changed (any number of times, logged each time).
+            canchangemode = BillLifecycle.IsSettled(b.Lifecyclestatus),
             branch = b.Branchid is int bid ? branchNames.GetValueOrDefault(bid) : null,
             createdby = b.CreatedBy is int uid ? userNames.GetValueOrDefault(uid) : null,
             cancelreason = b.Cancelreason,
@@ -1751,37 +1820,50 @@ public class BillController : ControllerBase
             query = query.Where(x => x.Businessdate <= toDate.Value.Date);
         }
 
+        var bills = await query.AsNoTracking()
+            .Select(x => new { x.Billid, Date = x.Businessdate!.Value.Date, x.Paymentmode, x.Firstpart, x.Totalamount, x.Paidamount })
+            .ToListAsync();
+
+        // A two-mode bill (Cash + UPI, Cash + Card, UPI + Card) counts each part under its own mode
+        // (so it is in both modes' bill counts); billCount / dayBillCount count each bill once.
+        var parts = bills.SelectMany(b =>
+            PaymentSplit.Parts(b.Paymentmode, b.Firstpart, b.Totalamount ?? 0m)
+                .Zip(PaymentSplit.Parts(b.Paymentmode, b.Firstpart, b.Paidamount ?? 0m),
+                     (t, p) => new { b.Billid, b.Date, t.Mode, Total = t.Amount, Paid = p.Amount }))
+            .ToList();
+
         // detail = true ("In detail" on the report page): one row per business date and payment mode, latest date first.
         if (detail)
         {
-            var daily = await query
-                .GroupBy(x => new { Date = x.Businessdate!.Value.Date, x.Paymentmode })
+            var daily = parts
+                .GroupBy(x => new { x.Date, x.Mode })
                 .Select(g => new
                 {
                     BusinessDate = (DateTime?)g.Key.Date,
-                    PaymentMode = g.Key.Paymentmode,
-                    BillCount = g.Count(),
-                    TotalAmount = g.Sum(x => x.Totalamount ?? 0m),
-                    PaidAmount = g.Sum(x => x.Paidamount ?? 0m)
+                    PaymentMode = g.Key.Mode,
+                    BillCount = g.Select(x => x.Billid).Distinct().Count(),
+                    TotalAmount = g.Sum(x => x.Total),
+                    PaidAmount = g.Sum(x => x.Paid)
                 })
                 .OrderByDescending(x => x.BusinessDate).ThenByDescending(x => x.TotalAmount)
-                .ToListAsync();
-            return Ok(new { status = "Success", data = daily });
+                .ToList();
+            var dayBillCount = bills.GroupBy(b => b.Date).ToDictionary(g => g.Key.ToString("yyyy-MM-dd"), g => g.Count());
+            return Ok(new { status = "Success", data = daily, billCount = bills.Count, dayBillCount });
         }
 
-        var data = await query
-            .GroupBy(x => x.Paymentmode)
+        var data = parts
+            .GroupBy(x => x.Mode)
             .Select(g => new
             {
                 PaymentMode = g.Key,
-                BillCount = g.Count(),
-                TotalAmount = g.Sum(x => x.Totalamount ?? 0m),
-                PaidAmount = g.Sum(x => x.Paidamount ?? 0m)
+                BillCount = g.Select(x => x.Billid).Distinct().Count(),
+                TotalAmount = g.Sum(x => x.Total),
+                PaidAmount = g.Sum(x => x.Paid)
             })
             .OrderByDescending(x => x.TotalAmount)
-            .ToListAsync();
+            .ToList();
 
-        return Ok(new { status = "Success", data });
+        return Ok(new { status = "Success", data, billCount = bills.Count });
     }
 
     // Tax collected by rate. Bills keep only their total tax, so the split is worked out from each bill's

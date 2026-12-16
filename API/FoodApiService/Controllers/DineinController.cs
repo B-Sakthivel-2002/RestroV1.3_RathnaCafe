@@ -323,9 +323,9 @@ public class DineinController : ControllerBase
         var seatIds = request.SeatIds?.Distinct().ToList() ?? new();
         if (seatIds.Count == 0)
             return Error("Tap the seats of the party first");
-        var bizdate = DateOnly.FromDateTime(DateHelper.GetBusinessDate(DateTime.Now));
-        if (!await _context.Workperiods.AnyAsync(w => w.Date == bizdate && w.Branchid == tenant.BranchId && w.Status == "open"))
+        if (!await _context.HasOpenWorkPeriodAsync(tenant.BranchId))
             return Error("There are currently no open work periods");
+        var bizdate = await _context.BusinessDayAsync(tenant.BranchId);
 
         var seats = await _context.Seats.Where(s => seatIds.Contains(s.Seatid) && s.Branchid == tenant.BranchId && s.Active).ToListAsync();
         if (seats.Count != seatIds.Count)

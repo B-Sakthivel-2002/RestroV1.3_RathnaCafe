@@ -18,6 +18,28 @@ public class BillingSettings
 // One bill line for the tax: its amount (qty x price) and its item's tax.
 public record BillLine(double Amount, double TaxPercent, bool TaxInclusive);
 
+// The cashier's bill-wise discount, given at Settle with a manager's PIN: a percentage of the bill amount
+// (after tax, like the automatic discounts) or a flat amount. Kept on the bill (billdiscounttype / value).
+public record BillDiscount(string Type, double Value)
+{
+    public const string Percentage = "percentage";
+    public const string Flat = "flat";
+
+    // Null when there is no discount (no type, or a value of 0 or less).
+    public static BillDiscount? From(string? type, decimal? value)
+    {
+        var t = type?.Trim().ToLowerInvariant();
+        if ((t != Percentage && t != Flat) || value is not decimal v || v <= 0)
+            return null;
+        return new BillDiscount(t, (double)(t == Percentage ? Math.Min(v, 100m) : v));
+    }
+
+    public bool SameAs(string? type, decimal? value) =>
+        From(type, value) is BillDiscount other && other.Type == Type && Math.Abs(other.Value - Value) < 0.005;
+
+    public string Label => Type == Percentage ? $"Bill discount {Value:0.##}%" : "Bill discount";
+}
+
 public class BillCalcResult
 {
     public double SubTotal { get; set; }
@@ -37,6 +59,8 @@ public class BillCalcResult
     public int? DiscountId { get; set; }
     // The typed "customize" amount that was applied (0 = none).
     public double CustomDiscount { get; set; }
+    // The cashier's bill-wise discount (percentage or flat) worked out in rupees (0 = none).
+    public double BillDiscount { get; set; }
 
     // Amounts as the order screen reads them.
     public object ToResponse() => new
@@ -63,7 +87,8 @@ public class BillCalcResult
 //
 // Discounts are automatic: every ACTIVE discount of the branch (except "customize") whose range includes the
 // bill amount (after tax) is applied, each worked out on that same amount, and they add up. "customize" is
-// the cashier's typed amount, added on top when chosen. The discount never goes past the bill amount.
+// the cashier's typed amount, added on top when chosen. The bill-wise discount (BillDiscount: % of the bill
+// amount after tax, or flat) is added last. The discount never goes past the bill amount.
 public class BillCalculator
 {
     public const string CustomDiscountName = "customize";
@@ -82,7 +107,7 @@ public class BillCalculator
     // discountId: the "customize" discount when the cashier typed an amount (other ids are ignored: those discounts
     // apply by themselves); customDiscount: that typed amount.
     public async Task<BillCalcResult> CalculateAsync(int branchId, IEnumerable<BillLine> lines, int? orderTypeId,
-        int? discountId, double? customDiscount)
+        int? discountId, double? customDiscount, BillDiscount? billDiscount = null)
     {
         // BillingSettings:ExpressStallNoTax: Express Stall orders are not taxed.
         bool noTax = Settings.ExpressStallNoTax && orderTypeId is int typeId && await IsExpressStallTypeAsync(typeId);
@@ -92,12 +117,13 @@ public class BillCalculator
         var discounts = await _context.Discounts.AsNoTracking().Where(d => d.Branchid == branchId).OrderBy(d => d.Discountid).ToListAsync();
         var custom = discountId is > 0 ? discounts.FirstOrDefault(d => d.Discountid == discountId && d.Discountname == CustomDiscountName) : null;
 
-        return Compute(lines, extras, discounts, custom, customDiscount, orderTypeId);
+        return Compute(lines, extras, discounts, custom, customDiscount, orderTypeId, billDiscount);
     }
 
     // The arithmetic only (no database).
     public static BillCalcResult Compute(IEnumerable<BillLine> lines, IReadOnlyList<Extracharge> extras,
-        IReadOnlyList<Discount> discounts, Discount? customDiscountRow, double? customDiscount, int? orderTypeId)
+        IReadOnlyList<Discount> discounts, Discount? customDiscountRow, double? customDiscount, int? orderTypeId,
+        BillDiscount? billDiscount = null)
     {
         var result = new BillCalcResult();
 
@@ -149,6 +175,16 @@ public class BillCalculator
             result.DiscountId = customDiscountRow.Discountid;
             result.Discounts.Add(new { discountid = customDiscountRow.Discountid, discountname = "Custom", amount = ToFixed(c, 2) });
         }
+        if (billDiscount != null && billAmount > 0)
+        {
+            double b = billDiscount.Type == BillDiscount.Percentage ? billAmount * billDiscount.Value / 100 : billDiscount.Value;
+            if (b > 0 && !double.IsNaN(b))
+            {
+                discountTotal += b;
+                result.BillDiscount = ToFixed(b, 2);
+                result.Discounts.Add(new { discountid = (int?)null, discountname = billDiscount.Label, amount = ToFixed(b, 2) });
+            }
+        }
         discountTotal = Math.Min(discountTotal, Math.Max(billAmount, 0));
         result.Discount = ToFixed(discountTotal, 2);
         local -= discountTotal;
@@ -183,12 +219,13 @@ public class BillCalculator
     }
 
     // Totals of a bill for saved orders (CreateBill): order totals and type from the database.
-    public async Task<BillCalcResult> CalculateForOrdersAsync(int branchId, IReadOnlyCollection<int> orderIds, int? discountId, double? customDiscount)
+    public async Task<BillCalcResult> CalculateForOrdersAsync(int branchId, IReadOnlyCollection<int> orderIds, int? discountId, double? customDiscount,
+        BillDiscount? billDiscount = null)
     {
         int? orderTypeId = await _context.Orders.AsNoTracking().Where(o => orderIds.Contains(o.Orderid))
             .OrderBy(o => o.Orderid).Select(o => o.Ordertypeid).FirstOrDefaultAsync();
         var lines = await LinesOfOrdersAsync(orderIds);
-        return await CalculateAsync(branchId, lines, orderTypeId, discountId, customDiscount);
+        return await CalculateAsync(branchId, lines, orderTypeId, discountId, customDiscount, billDiscount);
     }
 
     // The live item lines of the orders (cancelled lines are filtered out globally) with their item's tax.

@@ -151,6 +151,9 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
+// appsettings "MakeworkPeriodOpen": keep an open work period's date until it is closed (default false).
+WorkDay.KeepOpen = builder.Configuration.GetValue<bool>("MakeworkPeriodOpen");
+
 var app = builder.Build();
 
 // Branch / Cloud mode: sync columns, triggers and this branch's id range, before the API takes requests.

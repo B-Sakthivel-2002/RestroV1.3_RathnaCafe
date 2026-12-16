@@ -454,6 +454,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_billheader_branch_billnumber ON billheader 
 ALTER TABLE discount ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
 -- The amount typed for the "customize" discount, on top of the automatic ones.
 ALTER TABLE billheader ADD COLUMN IF NOT EXISTS customdiscount numeric(10,2);
+-- Amount paid by the first mode of a "cash+upi" / "cash+card" / "upi+card" bill; the rest went by the second.
+ALTER TABLE billheader ADD COLUMN IF NOT EXISTS firstpart numeric(10,2);
+-- Bill-wise discount given at Settle (manager PIN): "percentage" or "flat", and its % or rupee value.
+ALTER TABLE billheader ADD COLUMN IF NOT EXISTS billdiscounttype  varchar(10);
+ALTER TABLE billheader ADD COLUMN IF NOT EXISTS billdiscountvalue numeric(10,2);
 
 CREATE TABLE IF NOT EXISTS billdetail (
     billdetailid  serial,

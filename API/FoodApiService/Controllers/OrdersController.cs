@@ -57,7 +57,6 @@ public class OrdersController : ControllerBase
         if (!ModelState.IsValid)
             return BadRequest(new { status = "Error", message = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage), data = (object)null });
 
-        DateOnly businessdate = DateOnly.FromDateTime(DateHelper.GetBusinessDate(DateTime.Now));
         var tenant = await _tenant.GetAsync();
         string username = tenant.Username;
 
@@ -65,7 +64,7 @@ public class OrdersController : ControllerBase
         int userid = tenant.UserId;
         int branchid = tenant.BranchId;
 
-        if (await _context.Workperiods.Where(w => w.Date == businessdate && w.Branchid == branchid && w.Status == "open").FirstOrDefaultAsync() == null)
+        if (!await _context.HasOpenWorkPeriodAsync(branchid))
             return NotFound(new { status = "Error", message = "There are currently no open work periods", data = (object)null });
 
         // An order taken on a merged table belongs to the main table of the merge.
@@ -104,7 +103,7 @@ public class OrdersController : ControllerBase
 
         try
         {
-            DateTime businesdate = DateHelper.GetBusinessDate(DateTime.Now);
+            DateTime businesdate = await _context.BusinessDateAsync(branchid);
             string ordernumber = await _numbers.NextAsync(DocumentNumberService.Order, branchid, businesdate);
 
             // Item names in one query (was one blocking query per item).

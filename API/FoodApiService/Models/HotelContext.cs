@@ -102,6 +102,9 @@ public class HotelContext : DbContext
             entity.Property(e => e.Notes).HasColumnName("notes");
             entity.Property(e => e.Paidamount).HasPrecision(18, 2).HasColumnName("paidamount");
             entity.Property(e => e.Paymentmode).HasMaxLength(100).HasColumnName("paymentmode");
+            entity.Property(e => e.Firstpart).HasPrecision(10, 2).HasColumnName("firstpart");
+            entity.Property(e => e.Billdiscounttype).HasMaxLength(10).HasColumnName("billdiscounttype");
+            entity.Property(e => e.Billdiscountvalue).HasPrecision(10, 2).HasColumnName("billdiscountvalue");
             entity.Property(e => e.Phone).HasMaxLength(15).HasColumnName("phone");
             entity.Property(e => e.Status).HasMaxLength(100).HasColumnName("status");
             entity.Property(e => e.Subtotal).HasPrecision(10, 2).HasDefaultValueSql("0").HasColumnName("subtotal");

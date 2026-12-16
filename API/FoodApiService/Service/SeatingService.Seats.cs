@@ -269,9 +269,9 @@ public partial class SeatingService
     public async Task<(Party? party, string? error)> SeatTokenAsync(WaitlistToken token, SeatPlan? chosen, int? userId)
     {
         int branchId = token.Branchid!.Value;
-        var bizdate = DateOnly.FromDateTime(DateHelper.GetBusinessDate(DateTime.Now));
-        if (!await _context.Workperiods.AnyAsync(w => w.Date == bizdate && w.Branchid == branchId && w.Status == "open"))
+        if (!await _context.HasOpenWorkPeriodAsync(branchId))
             return (null, "There are currently no open work periods");
+        var bizdate = await _context.BusinessDayAsync(branchId);
 
         var held = await HeldPartyAsync(token.Tokenid);
         if (chosen != null || held == null)

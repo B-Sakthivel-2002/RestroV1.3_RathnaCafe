@@ -14,6 +14,8 @@ import { BsModalRef, BsModalService } from 'ngx-bootstrap/modal';
 import { AlertService } from '@appservices/alert.service';
 import { Router } from '@angular/router';
 import { StateService } from '@appservices/state.service';
+import { DineinService } from '@appservices/dinein.service';
+import { ManagerApproval, ManagerPinComponent } from '../shared/component/manager-pin.component';
 import * as XLSX from 'xlsx';
 
 interface PostBillType {
@@ -43,7 +45,7 @@ export interface itemWiseOrder {
 @Component({
   selector: 'app-sales-report',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule, ManagerPinComponent],
   providers: [BsModalService, AlertService],
   template: `
     <div class="wrapper">
@@ -381,6 +383,14 @@ export interface itemWiseOrder {
                                 (click)="openBillChange(billChangeTemplate, bl, 'edit')"
                               >
                                 <i class="pi pi-replay"></i>
+                              </button>
+
+                              <button
+                                class="btn btn-outline-success" title="Change payment mode"
+                                *ngIf="bl.canchangemode"
+                                (click)="openModeChange(modeChangeTemplate, bl)"
+                              >
+                                <i class="pi pi-wallet"></i>
                               </button>
 
                               <button
@@ -778,6 +788,46 @@ export interface itemWiseOrder {
       </div>
     </ng-template>
 
+    <!-- Change the payment mode of a settled bill; can be done again any time, each change is logged. -->
+    <ng-template #modeChangeTemplate>
+      <div class="modal-header">
+        <h4 class="modal-title pull-left">Change payment mode · {{ modeChange.bill?.billnumber }}</h4>
+        <button type="button" class="btn-close close pull-right" aria-label="Close" (click)="modeChangeModalRef?.hide()"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">Bill amount <b>₹{{ modeChange.total | number:'1.2-2' }}</b> · Now: <b>{{ currentModeText(modeChange.bill) }}</b></p>
+        <label class="col-form-label">New payment mode</label>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          @for (m of modeOptions; track m.value) {
+            <button type="button" class="btn btn-sm" [ngClass]="modeChange.mode === m.value ? 'btn-primary' : 'btn-outline-primary'" (click)="pickMode(m.value)">{{ m.label }}</button>
+          }
+        </div>
+        @if (modeSplit(modeChange.mode); as sp) {
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="col-form-label" for="mcFirst">{{ sp[0] }} amount</label>
+              <input id="mcFirst" type="number" min="0" step="any" class="form-control" [(ngModel)]="modeChange.first" />
+            </div>
+            <div class="col-6">
+              <label class="col-form-label">{{ sp[1] }} amount</label>
+              <input type="text" class="form-control" readonly [value]="modeSecond() | number:'1.2-2'" />
+            </div>
+          </div>
+        }
+        @if (modeChange.mode === 'complementary') {
+          <label class="col-form-label required" for="mcComp">Complimentary reason</label>
+          <input id="mcComp" class="form-control mb-2" maxlength="250" [(ngModel)]="modeChange.compReason" />
+        }
+        <label class="col-form-label" for="mcReason">Why the mode changes</label>
+        <input id="mcReason" class="form-control" maxlength="200" [(ngModel)]="modeChange.reason" placeholder="Optional" />
+        @if (modeChange.needPin) { <app-manager-pin [value]="modeChange.approval"></app-manager-pin> }
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" [disabled]="modeChange.busy || !modeChange.mode" (click)="saveModeChange()">Change mode</button>
+        <button type="button" class="btn btn-secondary" (click)="modeChangeModalRef?.hide()">Close</button>
+      </div>
+    </ng-template>
+
     <ng-template #billInfoTemplate>
       <div class="modal-header">
         <h4 class="modal-title pull-left">
@@ -1105,6 +1155,7 @@ orderlist: any;
     private query: QueryService,
     private changeDef: ChangeDetectorRef,
     private modalService: BsModalService,
+    private dinein: DineinService,
   ) {}
 
   ngOnInit(): void {
@@ -1236,6 +1287,96 @@ orderlist: any;
       .map((x: any) => x.orderid)
       .join(',');
     return result.toString();
+  }
+
+  // ---- Change payment mode of a settled bill (any number of times; the API logs each change) ----
+  modeChangeModalRef?: BsModalRef;
+  readonly modeOptions = [
+    { value: 'cash', label: 'Cash' },
+    { value: 'upi', label: 'UPI' },
+    { value: 'card', label: 'Card' },
+    { value: 'cash+upi', label: 'Cash + UPI' },
+    { value: 'cash+card', label: 'Cash + Card' },
+    { value: 'upi+card', label: 'UPI + Card' },
+    { value: 'complementary', label: 'Complimentary' },
+  ];
+  modeChange = {
+    bill: null as any, total: 0, mode: '', first: null as number | null, compReason: '', reason: '',
+    needPin: true, approval: { approverId: null, pin: '' } as ManagerApproval, busy: false,
+  };
+
+  /** ['Cash', 'UPI'] etc. for a two-mode payment, else null. */
+  modeSplit(mode: string): [string, string] | null {
+    if (!/^(cash\+upi|cash\+card|upi\+card)$/.test(mode || '')) return null;
+    const [a, b] = mode.split('+').map(x => (x === 'upi' ? 'UPI' : x.charAt(0).toUpperCase() + x.slice(1)));
+    return [a, b];
+  }
+
+  modeSecond(): number {
+    return Math.round((this.modeChange.total - (Number(this.modeChange.first) || 0)) * 100) / 100;
+  }
+
+  currentModeText(b: any): string {
+    if (!b) return '';
+    if (b.iscomplementary) return 'Complimentary';
+    const sp = this.modeSplit((b.paymentmode || '').toLowerCase());
+    if (sp && b.firstpart != null) {
+      const first = Number(b.firstpart), total = Number(b.totalamount || 0);
+      return `${sp[0]} ${first.toFixed(2)} + ${sp[1]} ${(total - first).toFixed(2)}`;
+    }
+    return this.modeOptions.find(m => m.value === (b.paymentmode || '').toLowerCase())?.label || b.paymentmode || '-';
+  }
+
+  openModeChange(template: TemplateRef<void>, bill: any): void {
+    const current = (bill.paymentmode || '').toLowerCase();
+    this.modeChange = {
+      bill, total: Number(bill.totalamount || 0), mode: '', first: null, compReason: '', reason: '',
+      needPin: true, approval: { approverId: null, pin: '' }, busy: false,
+    };
+    // A split bill opens on its own mode and amounts, so just the amounts can be corrected.
+    if (!bill.iscomplementary && this.modeSplit(current)) this.pickMode(current, bill.firstpart);
+    this.dinein.settings().subscribe({ next: (r: any) => (this.modeChange.needPin = r?.data?.pinForPaymentChange !== false) });
+    this.modeChangeModalRef = this.modalService.show(template);
+  }
+
+  pickMode(mode: string, first: number | null = null): void {
+    this.modeChange.mode = mode;
+    this.modeChange.first = this.modeSplit(mode) ? (first != null ? Number(first) : this.modeChange.total) : null;
+  }
+
+  saveModeChange(): void {
+    const mc = this.modeChange;
+    const comp = mc.mode === 'complementary';
+    const split = !!this.modeSplit(mc.mode);
+    if (split && (mc.first == null || Number(mc.first) < 0 || Number(mc.first) > mc.total)) {
+      this.alertService.showAlert('Payment mode', `Enter an amount between 0 and ${mc.total.toFixed(2)}`);
+      return;
+    }
+    if (comp && !mc.compReason.trim()) { this.alertService.showAlert('Payment mode', 'Enter the complimentary reason'); return; }
+    if (mc.needPin && !(mc.approval.approverId && mc.approval.pin)) {
+      this.alertService.showAlert('Payment mode', 'Choose the manager and enter the PIN');
+      return;
+    }
+    mc.busy = true;
+    this.dinein.changePaymentMode(mc.bill.billid, {
+      paymentmode: comp ? 'complementary' : mc.mode,
+      firstpart: split ? Number(mc.first) : null,
+      iscomplementary: comp,
+      complementaryreason: comp ? mc.compReason.trim() : null,
+      reason: mc.reason.trim() || null,
+      approverId: mc.needPin ? mc.approval.approverId : null,
+      approverPin: mc.needPin ? mc.approval.pin : null,
+    }).subscribe({
+      next: (res: any) => {
+        this.modeChangeModalRef?.hide();
+        this.alertService.showAlert('Payment mode', res?.message || 'Changed');
+        this.getOrderByDate();
+      },
+      error: (err: any) => {
+        mc.busy = false;
+        this.alertService.showAlert('Payment mode', err?.error?.message || 'Could not change the payment mode');
+      },
+    });
   }
 
   // Cancel / edit (reopen) of a settled bill: the API decides when the buttons show (branch switches, open work period).
