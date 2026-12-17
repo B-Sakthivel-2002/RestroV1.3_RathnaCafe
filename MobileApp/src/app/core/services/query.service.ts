@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, shareReplay, timeout } from 'rxjs';
+import { Observable, catchError, map, of, shareReplay, timeout } from 'rxjs';
 import { ApiConfigService } from './api-config.service';
 import { AuthService } from './auth.service';
 
@@ -148,6 +148,16 @@ export class QueryService {
 
   // ---- work period
   getWorkPeriod(): Observable<any> { return this.get('WorkPeriod'); }
+  /**
+   * The day orders are taken on: the open work period's date when the API keeps it open
+   * (appsettings MakeworkPeriodOpen), else today.
+   */
+  businessDate(): Observable<string> {
+    return this.get('WorkPeriodStatus').pipe(
+      map((r: any) => (r?.keepOpen && r?.open && r?.date ? String(r.date) : isoDate())),
+      catchError(() => of(isoDate())),
+    );
+  }
 }
 
 /** yyyy-MM-dd in local time. */

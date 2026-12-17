@@ -5,8 +5,8 @@ import { IonButtons, IonContent, IonHeader, IonIcon, IonRefresher, IonRefresherC
 import { addIcons } from 'ionicons';
 import { chatbubbleEllipsesOutline, checkmarkDoneOutline, checkmarkOutline, flameOutline, handLeftOutline, personOutline, timeOutline } from 'ionicons/icons';
 import { Haptics, NotificationType } from '@capacitor/haptics';
-import { debounceTime, merge } from 'rxjs';
-import { QueryService, isoDate } from '../core/services/query.service';
+import { debounceTime, merge, switchMap } from 'rxjs';
+import { QueryService } from '../core/services/query.service';
 import { LiveHubService } from '../core/services/live-hub.service';
 import { UiService } from '../core/services/ui.service';
 import { apiError } from '../core/guards/auth-interceptor.service';
@@ -80,9 +80,11 @@ export class KotPage {
   }
 
   load(done?: () => void): void {
-    const today = isoDate();
     const filter = this.filter();
-    this.query.getOrdersForKot({ fromDate: today, toDate: today, status: filter, ordertypeid: 0 }).subscribe({
+    // The open work period's day (MakeworkPeriodOpen), else today.
+    this.query.businessDate().pipe(
+      switchMap(day => this.query.getOrdersForKot({ fromDate: day, toDate: day, status: filter, ordertypeid: 0 })),
+    ).subscribe({
       next: (res: any) => {
         if (filter !== this.filter()) return;
         const list = (res?.data || []).map((o: any) => ({ ...o, orderdetails: o.orderdetails || [] }));
