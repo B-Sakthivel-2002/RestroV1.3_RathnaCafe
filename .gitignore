@@ -11,6 +11,7 @@ MobileApp/www/
 MobileApp/android/app/build/
 MobileApp/android/build/
 MobileApp/android/.gradle/
+MobileApp/.gradle-cache/
 MobileApp/android/capacitor-cordova-android-plugins/build/
 *.user
 

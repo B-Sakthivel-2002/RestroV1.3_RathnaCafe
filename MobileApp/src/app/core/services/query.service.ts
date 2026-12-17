@@ -102,7 +102,8 @@ export class QueryService {
   }
 
   // ---- bills
-  calculateBill(input: { orderIds: number[]; discountId: number | null; customDiscount: number | null }): Observable<any> {
+  calculateBill(input: { orderIds: number[]; discountId: number | null; customDiscount: number | null;
+    billDiscountType?: string | null; billDiscountValue?: number | null }): Observable<any> {
     return this.post('Bill/Calculate', input);
   }
   createBill(bill: any): Observable<any> { return this.post('Bill/CreateBill', bill); }

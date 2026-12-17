@@ -262,7 +262,7 @@
 </ion-modal>
 
 <!-- ============ settle sheet ============ -->
-<ion-modal [isOpen]="settleOpen()" (didDismiss)="settleOpen.set(false)" [initialBreakpoint]="1" [breakpoints]="[0, 1]" class="sheet-auto">
+<ion-modal [isOpen]="settleOpen()" (didDismiss)="settleClosed()" [initialBreakpoint]="1" [breakpoints]="[0, 1]" class="sheet-auto">
   <ng-template>
     <div class="settle">
       <div class="sheet-head">
@@ -272,21 +272,49 @@
       <div class="amount money">₹{{ totals().total | number:'1.0-2' }}</div>
 
       @if (!complimentary) {
-        <div class="modes">
-          <button [class.active]="payMode === 'cash'" (click)="payMode = 'cash'; payRef = ''"><ion-icon name="cash-outline"></ion-icon>Cash</button>
-          <button [class.active]="payMode === 'card'" (click)="payMode = 'card'; cashReceived = null"><ion-icon name="card-outline"></ion-icon>Card</button>
-          <button [class.active]="payMode === 'upi'" (click)="payMode = 'upi'; cashReceived = null"><ion-icon name="phone-portrait-outline"></ion-icon>UPI</button>
+        <!-- bill-wise discount (after tax, needs a manager's PIN) -->
+        <div class="field"><span>Bill discount (optional)</span></div>
+        <div class="disc">
+          <button class="pill" [class.active]="billDiscType() === 'percentage'" (click)="setBillDiscType('percentage')">%</button>
+          <button class="pill" [class.active]="billDiscType() === 'flat'" (click)="setBillDiscType('flat')">₹ Flat</button>
+          <input class="disc-in" type="number" inputmode="decimal" min="0" [ngModel]="billDiscValue()" (ngModelChange)="onBillDiscValue($event)"
+            [placeholder]="billDiscType() === 'percentage' ? '%' : '₹'" />
         </div>
-        @if (payMode === 'cash') {
+        @if (billDiscActive()) {
+          <div class="field"><span>Manager approval *</span></div>
+          <div class="disc">
+            @for (a of approverList(); track a.userid) {
+              <button class="pill" [class.active]="discApproverId === a.userid" (click)="discApproverId = a.userid">{{ a.username }}</button>
+            } @empty { <small class="warn">No manager has an approval PIN yet (web: Master › Dine-in setup).</small> }
+          </div>
           <label class="field">
-            <span>Cash received (optional)</span>
-            <input type="number" inputmode="decimal" min="0" [(ngModel)]="cashReceived" placeholder="₹" />
-            @if (cashChange !== null) {
-              <small [class.err]="cashChange < 0" [class.ok]="cashChange >= 0">
-                {{ cashChange < 0 ? 'Short by ₹' + (-cashChange).toFixed(2) : 'Change ₹' + cashChange.toFixed(2) }}
-              </small>
-            }
+            <span>PIN *</span>
+            <input type="password" inputmode="numeric" maxlength="8" [(ngModel)]="discPin" autocomplete="off" />
           </label>
+        }
+
+        <div class="modes">
+          <button [class.active]="payMode === 'cash'" (click)="setPayMode('cash')"><ion-icon name="cash-outline"></ion-icon>Cash</button>
+          <button [class.active]="payMode === 'card'" (click)="setPayMode('card')"><ion-icon name="card-outline"></ion-icon>Card</button>
+          <button [class.active]="payMode === 'upi'" (click)="setPayMode('upi')"><ion-icon name="phone-portrait-outline"></ion-icon>UPI</button>
+          <button [class.active]="payMode === 'cash_upi'" (click)="setPayMode('cash_upi')"><ion-icon name="cash-outline"></ion-icon>Cash+UPI</button>
+          <button [class.active]="payMode === 'cash_card'" (click)="setPayMode('cash_card')"><ion-icon name="cash-outline"></ion-icon>Cash+Card</button>
+          <button [class.active]="payMode === 'upi_card'" (click)="setPayMode('upi_card')"><ion-icon name="phone-portrait-outline"></ion-icon>UPI+Card</button>
+        </div>
+        @if (payMode === 'cash' || splitOther(payMode)) {
+          <label class="field">
+            <span>{{ firstLabel(payMode) }}{{ splitOther(payMode) ? ' *' : ' (optional)' }}</span>
+            <input type="number" inputmode="decimal" min="0" [ngModel]="cashReceived" (ngModelChange)="onCashTyped($event)" placeholder="₹" />
+          </label>
+          @if (splitOther(payMode)) {
+            <label class="field">
+              <span>{{ splitOther(payMode) }} amount *</span>
+              <input type="number" inputmode="decimal" min="0" [ngModel]="otherPaid" (ngModelChange)="onOtherTyped($event)" placeholder="₹" />
+            </label>
+          }
+          @if (cashChange !== null) {
+            <div class="balance" [class.err]="cashChange < 0" [class.ok]="cashChange >= 0">{{ balanceText(cashChange) }}</div>
+          }
         } @else {
           <label class="field">
             <span>{{ payMode === 'card' ? 'Card' : 'UPI' }} reference (optional)</span>
@@ -313,13 +341,13 @@
       }
 
       <label class="comp">
-        <input type="checkbox" [(ngModel)]="complimentary" />
+        <input type="checkbox" [(ngModel)]="complimentary" (ngModelChange)="$event && onComplimentary()" />
         <ion-icon name="gift-outline"></ion-icon> Complimentary (not paid)
       </label>
 
       <button class="btn success block big" (click)="settle()" [disabled]="billing()">
         @if (billing()) { <ion-spinner name="crescent"></ion-spinner> } @else { <ion-icon name="checkmark-circle"></ion-icon> }
-        {{ complimentary ? 'Close as complimentary' : 'Paid · ' + payMode.toUpperCase() }}
+        {{ complimentary ? 'Close as complimentary' : 'Paid · ' + payLabel() }}
       </button>
     </div>
   </ng-template>

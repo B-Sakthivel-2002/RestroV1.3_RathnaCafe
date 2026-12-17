@@ -22,7 +22,14 @@ import { BillLine, Totals, discountLabel, previewTotals, samePhone } from './bil
 
 // seatid / seatname / note: dine-in seat flow (seat the item is served to, null = All; note for the kitchen).
 interface DraftLine { itemid: number; name: string; code?: string; price: number; qty: number; seatid?: number | null; seatname?: string; note?: string; }
-type PayMode = 'cash' | 'card' | 'upi';
+type PayMode = 'cash' | 'card' | 'upi' | 'cash_upi' | 'cash_card' | 'upi_card';
+
+/** Two-mode payments: the modes as shown, and the mode saved on the bill (as on the web). */
+const SPLIT_MODES: Record<string, { first: string; second: string; saved: string }> = {
+  cash_upi: { first: 'Cash', second: 'UPI', saved: 'cash+upi' },
+  cash_card: { first: 'Cash', second: 'Card', saved: 'cash+card' },
+  upi_card: { first: 'UPI', second: 'Card', saved: 'upi+card' },
+};
 
 // Dine-in order screen (web: /order/:tableId/:floorId/1/:tableName).
 // New items stay on the phone (kept per table if the screen is left) until "Send KOT".
@@ -134,6 +141,15 @@ export class OrderPage implements OnInit {
   private pinForComp = true;
   compApproverId: number | null = null;
   compPin = '';
+  /** Two-mode payment: the second mode's amount, and whether the cashier typed it (else it follows the first). */
+  otherPaid: number | null = null;
+  private otherTouched = false;
+  /** Bill-wise discount at Settle (after tax, manager's PIN), as on the web. */
+  readonly billDiscType = signal<'percentage' | 'flat'>('percentage');
+  readonly billDiscValue = signal<number | null>(null);
+  discApproverId: number | null = null;
+  discPin = '';
+  readonly billDiscActive = computed(() => (Number(this.billDiscValue()) || 0) > 0);
 
   // ---- derived
   readonly allItems = computed(() => this.categories().flatMap(c => (c.orderdetail || []).map((i: any) => ({ ...i, cat: c.id }))));
@@ -166,7 +182,7 @@ export class OrderPage implements OnInit {
   });
   /** Saved totals cover every open order without discount; anything else is asked from Bill/Calculate. */
   private needsCalc(): boolean {
-    return !!this.selectedDiscount() || !this.sent().every(o => o.flag);
+    return !!this.selectedDiscount() || this.billDiscActive() || !this.sent().every(o => o.flag);
   }
   private recalc(): void {
     this.calcTotals.set(null);
@@ -670,6 +686,8 @@ export class OrderPage implements OnInit {
       orderIds: this.includedOrders().map(o => o.orderid),
       discountId: d?.discountid ?? null,
       customDiscount: d?.discountname == 'customize' ? Number(this.customDiscount()) || 0 : null,
+      billDiscountType: this.billDiscActive() ? this.billDiscType() : null,
+      billDiscountValue: this.billDiscActive() ? Number(this.billDiscValue()) : null,
     };
   }
 
@@ -691,22 +709,101 @@ export class OrderPage implements OnInit {
   }
 
   // ---------------- bill
+  private amt(v: any): number | null {
+    return v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v);
+  }
+  private round2(v: number): number {
+    return Math.round(v * 100) / 100;
+  }
+
+  /** The second mode of a two-mode payment ('UPI' / 'Card'), '' for any other mode. */
+  splitOther(mode: string): string {
+    return SPLIT_MODES[mode]?.second ?? '';
+  }
+  /** Label of the first amount: 'Cash received', or 'UPI amount' for UPI + Card. */
+  firstLabel(mode: string): string {
+    const first = SPLIT_MODES[mode]?.first;
+    return !first || first === 'Cash' ? 'Cash received' : first + ' amount';
+  }
+
+  setPayMode(mode: PayMode): void {
+    this.payMode = mode;
+    this.cashReceived = null;
+    this.otherPaid = null;
+    this.otherTouched = false;
+    this.payRef = '';
+  }
+
+  /** First amount typed: the second part follows as "bill minus first" until the cashier edits it. */
+  onCashTyped(v: any): void {
+    this.cashReceived = v;
+    if (!this.splitOther(this.payMode) || this.otherTouched) return;
+    const first = this.amt(v);
+    this.otherPaid = first === null ? null : Math.max(this.round2(this.totals().total - first), 0);
+  }
+  onOtherTyped(v: any): void {
+    this.otherPaid = v;
+    this.otherTouched = true;
+  }
+
+  /** Amount received minus the bill (cash and two-mode payments): + balance to give back, − still short. */
   get cashChange(): number | null {
-    if (this.payMode !== 'cash' || this.cashReceived === null || (this.cashReceived as any) === '') return null;
-    return Math.round((Number(this.cashReceived) - this.totals().total) * 100) / 100;
+    const split = !!this.splitOther(this.payMode);
+    if (this.payMode !== 'cash' && !split) return null;
+    const first = this.amt(this.cashReceived);
+    const other = split ? this.amt(this.otherPaid) : null;
+    if (first === null && other === null) return null;
+    return this.round2((first || 0) + (other || 0) - this.totals().total);
+  }
+  balanceText(b: number): string {
+    if (b < 0) return 'Short by ₹' + (-b).toFixed(2);
+    return this.payMode === 'upi_card' && b > 0 ? 'More than bill by ₹' + b.toFixed(2) : 'Balance ₹' + b.toFixed(2);
+  }
+  payLabel(): string {
+    return SPLIT_MODES[this.payMode] ? `${SPLIT_MODES[this.payMode].first} + ${SPLIT_MODES[this.payMode].second}` : this.payMode.toUpperCase();
+  }
+
+  // Bill-wise discount: the total comes from Bill/Calculate.
+  setBillDiscType(t: 'percentage' | 'flat'): void {
+    this.billDiscType.set(t);
+    if (this.billDiscActive()) this.recalc();
+  }
+  onBillDiscValue(v: any): void {
+    const was = this.billDiscActive();
+    this.billDiscValue.set(this.amt(v));
+    if (was || this.billDiscActive()) this.recalc();
+    if (this.splitOther(this.payMode) && !this.otherTouched) this.otherPaid = null;
+  }
+  private clearBillDisc(): void {
+    const was = this.billDiscActive();
+    this.billDiscType.set('percentage');
+    this.billDiscValue.set(null);
+    this.discApproverId = null;
+    this.discPin = '';
+    if (was) this.recalc();
   }
 
   openSettle(): void {
     if (!this.canBill()) return;
-    this.payMode = 'cash';
-    this.cashReceived = null;
-    this.payRef = '';
+    this.setPayMode('cash');
     this.complimentary = false;
     this.compReason = '';
     this.compApproverId = null;
     this.compPin = '';
-    if (this.pinForComp) this.query.approvers().subscribe({ next: (r: any) => this.approverList.set(r?.data || []), error: () => { } });
+    this.clearBillDisc();
+    this.query.approvers().subscribe({ next: (r: any) => this.approverList.set(r?.data || []), error: () => { } });
     this.settleOpen.set(true);
+  }
+
+  /** Complimentary ticked: a bill discount does not apply. */
+  onComplimentary(): void {
+    this.clearBillDisc();
+  }
+
+  /** Settle sheet closed: a discount typed there is dropped unless the bill was saved. */
+  settleClosed(): void {
+    this.settleOpen.set(false);
+    this.clearBillDisc();
   }
 
   canBill(): boolean {
@@ -746,17 +843,55 @@ export class OrderPage implements OnInit {
         'Bill closed as complimentary');
       return;
     }
+    // Bill-wise discount: at most 100 %, a manager's PIN (checked by the API), and the server total.
+    let disc: any = {};
+    if (this.billDiscActive()) {
+      if (this.billDiscType() === 'percentage' && Number(this.billDiscValue()) > 100) {
+        this.ui.toast('The discount cannot be more than 100%', 'error');
+        return;
+      }
+      if (!this.discApproverId || !this.discPin) {
+        this.ui.toast('A discount needs a manager: choose the manager and enter the PIN', 'error');
+        return;
+      }
+      if (!this.calcTotals()) {
+        this.ui.toast('Calculating the discount… try again in a moment', 'error');
+        return;
+      }
+      disc = { billdiscounttype: this.billDiscType(), billdiscountvalue: Number(this.billDiscValue()), approverid: this.discApproverId, approverpin: this.discPin };
+    }
+    const total = this.totals().total;
+    const split = SPLIT_MODES[this.payMode];
     const change = this.cashChange;
+    const otherAmt = this.amt(this.otherPaid) || 0;
+    if (split && change === null) {
+      this.ui.toast(`Enter the ${split.first} and ${split.second} amounts`, 'error');
+      return;
+    }
+    if (split && otherAmt > total) {
+      this.ui.toast(`${split.second} amount is more than the bill amount`, 'error');
+      return;
+    }
     if (change !== null && change < 0) {
-      this.ui.toast('Cash received is less than the bill amount', 'error');
+      this.ui.toast(`Amount received is short by ₹${(-change).toFixed(2)}`, 'error');
+      return;
+    }
+    if (this.payMode === 'upi_card' && change !== null && change > 0) {
+      this.ui.toast(`UPI + Card is more than the bill by ₹${change.toFixed(2)}`, 'error');
       return;
     }
     const ref = this.payRef.trim();
-    const notes = change !== null
-      ? `Cash received ${Number(this.cashReceived).toFixed(2)}, change ${change.toFixed(2)}`
-      : ref ? `${this.payMode === 'card' ? 'Card' : 'UPI'} ref ${ref}` : '';
-    this.saveBill({ lifecycleStatus: 'finalized', status: 'paid', paidamount: this.totals().total, paymentmode: this.payMode, notes, iscomplementary: false, complementaryreason: '' },
-      'Bill settled');
+    const first = (this.amt(this.cashReceived) || 0).toFixed(2);
+    const giveBack = split?.first === 'Cash' || this.payMode === 'cash' ? `, change ${change?.toFixed(2)}` : '';
+    const notes = split
+      ? `${split.first} ${first} + ${split.second} ${otherAmt.toFixed(2)}${giveBack}`
+      : change !== null
+        ? `Cash received ${first}${giveBack}`
+        : ref ? `${this.payMode === 'card' ? 'Card' : 'UPI'} ref ${ref}` : '';
+    this.saveBill({
+      lifecycleStatus: 'finalized', status: 'paid', paidamount: total, paymentmode: split ? split.saved : this.payMode,
+      firstpart: split ? this.round2(total - otherAmt) : null, notes, iscomplementary: false, complementaryreason: '', ...disc,
+    }, 'Bill settled');
   }
 
   private async saveBill(p: any, okMsg: string): Promise<void> {
